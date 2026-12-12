@@ -211,3 +211,12 @@ Python 3.13.5で `python -m unittest discover -s app/tests -v` を対象4ファ�
 - プロセスの起動とモデル準備完了は別。試験用プロトコルではワーカーごとの専用一時ディレクトリ内のreadyファイル（内容はランダムなnonce）で準備完了を通知し、stopファイルで正常終了を要求する。環境変数でパスとnonceを渡す。これはローカルの信頼済みワーカー向けで、本番のモデル・pack・レイアウトハッシュ検証やexpert IPCではない。
 - 期限までに正常終了しない場合はそのJobだけをTerminateJobObjectする。JobのActiveProcesses=0とルートプロセスの終了を確認するまで、ハンドル・ワーカー参照を保持し、解放成功としない。ルートのみ終了して子が残る場合は生存状態不明として管理層をFAULTEDにする。
 - Windows以外ではこのアダプターを起動不可とする。Windows APIの実機検証は別途必要。偽Jobバックエンドでready/stop/強制終了/観測不能の契約をテストする。本番APIやエンジンへの接続は行わない。
+
+### 段階2cの検証結果
+
+Python 3.13.5 (Linux) で、新規 `test_helper_process.py` の7件を実行。6件成功、Windows専用実プロセス試験1件skip（0.189秒）。今回実行した2ファイルのGit blob SHAをGitHubで再取得し、ローカルのgit hash-objectと一致することを確認した。
+
+- `app/launcher/helper_process.py`: `6201422d5d8c3e1962ab5cd69c755b4e8e0de354`
+- `app/tests/test_helper_process.py`: `f95eb4beaeab025870876f2efc3000e55833f5cd`
+
+Windows実機・親の異常終了試験は未実施。CREATE_SUSPENDEDとJob割当の間に親が異常終了した場合、未実行の子が残り得る（CUDA初期化はまだ行われない）。本番化前に原子的なJob割当（PROC_THREAD_ATTRIBUTE_JOB_LIST等）と起動失敗時のクリーンアップを検証する。準備完了タイムアウト後のワーカーは、終了確認まで管理側で参照を保持し、停止を別途要求する必要がある。この段階では制御コアとの実プロセス統合試験、GPUメモリ解放の確認、IPC、エンジンへの接続は未実施。
