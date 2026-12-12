@@ -2,6 +2,7 @@
 pub mod state;
 pub mod gpu;
 pub mod context;
+pub mod os;
 pub mod probe;
 pub mod manager;
 #[cfg(any(windows, target_os = "linux"))]
