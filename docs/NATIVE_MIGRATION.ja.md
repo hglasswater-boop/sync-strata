@@ -67,3 +67,9 @@ sync_env.py の _nvidia のCSV形式、ENGINE_BY_CC、_pick_nvidia、明示UUID�
 Windows専用のRust Worker実装を追加する。外部crateなしのWin32 FFIでハンドルをRAII管理。PROC_THREAD_ATTRIBUTE_JOB_LISTを使いCreateProcessW時点でJobへ原子的に所属させる（Windows 10以降）。KILL_ON_JOB_CLOSEを設定し、Job設定または起動が失敗したら起動失敗とする。shellを介さず絶対パスから実行し、子環境は親を継承してCUDA_VISIBLE_DEVICESとCUDA_DEVICE_ORDERを上書きする。準備完了は専用ディレクトリのreadyファイル、正常停止はstopファイル（前のPython試作と同じ契約、専用ディレクトリを毎回新規作成し再利用しない）。nonceは呼び出し側の信頼済みワーカーに渡す識別子で認証ではない。起動中/停止中の期限は観測ループの期限でありOS APIの厳密な時間上限ではない。Jobの全プロセス終了とルート終了の両方を確認するまでExitedを返さない。停止失敗時はハンドルを維持し、Drop時はJobハンドルを閉じる。GPU初期化・モデルハッシュの実検証は後続。
 
 Windows実プロセス試験はRustテストバイナリ自身をワーカーとして起動し、ready/stop、強制停止、子孫を含む終了を確認する。実GPUなし。非Windowsではモジュールを公開しない。CLI/本番起動経路は未接続。
+
+### Windows Job Objectの実装・検証記録
+
+- `src/windows_job.rs` にWindows 10以降のJob Objectアダプターを追加。外部crateなし。生成時にJOB_LISTでJobへ所属、KILL_ON_JOB_CLOSE、子環境のGPU UUID固定、ready/stop、期限後のJob単位強制終了、全プロセス終了確認を実装。Worker traitに接続済みだが本番エンジンとは未接続。
+- `tests/windows_job.rs` を先行追加。CI [48929281925](https://github.com/hglasswater-boop/sync-strata/actions/runs/48929281925) の head `af81cd7c3ad0c04749f543c6b71a23ee7b6f6518` について各ジョブ結果とRustログを確認。Windows Rust 20件成功（うち4件はWindows専用テスト登録、child_entryは起動用fixture）、Linux Rust 16件成功、Linux C++17成功。正常停止・子孫を伴う強制終了・既存ディレクトリ保護をWindows CIで確認した。
+- 親の強制終了時のJob解放、実CUDA/VRAM、実機・本番API・エンジン統合は未試験。親異常終了後の一時ディレクトリ回収も後続。今回は既存Python経路を削除しない。Issues無効、エンジンフォーク未作成の制約は継続。
