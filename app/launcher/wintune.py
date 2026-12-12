@@ -95,7 +95,7 @@ def run_ps(script, timeout=120):
 
 def nvidia():
     q = ("name,memory.total,memory.used,memory.free,clocks.gr,power.draw,power.limit,temperature.gpu,"
-         "pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,display_active,display_mode,driver_version,utilization.gpu")
+         "pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,display_active,display_mode,driver_version,utilization.gpu,uuid")
     try:
         o = subprocess.run(["nvidia-smi", f"--query-gpu={q}", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30).stdout
     except Exception:
@@ -103,7 +103,7 @@ def nvidia():
     out = []
     for line in o.strip().splitlines():
         v = [x.strip() for x in line.split(",")]
-        if len(v) < 15:
+        if len(v) < 16:
             continue
 
         def f(x):
@@ -113,7 +113,7 @@ def nvidia():
                 return None
         out.append({"name": v[0], "vram_total_mib": f(v[1]), "vram_used_mib": f(v[2]), "vram_free_mib": f(v[3]), "clock_mhz": f(v[4]),
                     "power_w": f(v[5]), "power_limit_w": f(v[6]), "temp_c": f(v[7]), "pcie_gen": f(v[8]), "pcie_gen_max": f(v[9]),
-                    "pcie_width": f(v[10]), "display_active": v[11], "display_mode": v[12], "driver": v[13], "util_pct": f(v[14])})
+                    "pcie_width": f(v[10]), "display_active": v[11], "display_mode": v[12], "driver": v[13], "util_pct": f(v[14]), "uuid": v[15]})
     return out
 
 
