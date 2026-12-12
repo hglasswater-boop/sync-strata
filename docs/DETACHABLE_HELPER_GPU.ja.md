@@ -1,6 +1,8 @@
 # 3060を止めずに3070を解放する設計
 
-状態: 提案。実装・GPU検証は未実施。2026-12-12。
+状態: 段階的実装中。GPU検証は未実施。2026-12-12。
+
+**言語方針（2026-12-12更新・以下の旧プロトタイプ記述に優先）:** 新規の着脱制御・lease・プロセス管理はRust、expert計算・メイン側のdispatch・GPUワーカーはC++/CUDA。Pythonの新規制御実装は移行用の参照に限定し、本番機能には組み込まない。既存アプリのPythonランチャーやAPIの全面書き換えは今回の対象外。
 
 ## 目的
 
@@ -227,3 +229,10 @@ Windows実機・親の異常終了試験は未実施。CREATE_SUSPENDEDとJob割
 - ヘッダーはlittle endianの magic (4 bytes: SHP1)、generation/task_id (各uint64)、payload length (uint32)。入力と結果は別ファイル、結果はflush後に一時ファイルをatomic renameして公開する。単一の信頼済みワーカーのみが結果を書き、メインのみが採用する。任意の外部アプリ向けAPIではない。
 - タスクIDは同じgeneration内で再利用しない。メイン側の受付数・payloadサイズを固定上限に制限し、タイムアウト・取消後の結果は採用しない。失効した領域もworker終了まで再利用しない（遅延書き込み防止）。上限に達したらCPUへ戻す。本段階は安全優先でgeneration当たりの総タスク数を制限するため、本番の再利用可能なリングバッファは別途必要。
 - closeによるファイル削除はワーカー終了確認後だけ許可する。プロセス間の往復は別Pythonプロセスで試験し、ヘッダー不正・重複・遅延・上限をテストする。expert演算メタデータ・ハッシュ交渉・状態コアとの原子的な結果採用・実CUDAワーカーは後続。
+
+## 段階2e: Rust/C++への移行
+
+- `app/helper-native/control` にRustの制御ライブラリ、`app/helper-native/protocol` にC++側の共通バイナリ契約を置く。現時点は独立した試験用モジュール。将来はRustの管理サービスと既存APIの薄い接続、C++のエンジンフォークへの組込みを行う。
+- 言語境界ではC++のstructメモリ表現を直接共有しない。SHP1の24-byteヘッダー（4-byte magic, 8-byte generation, 8-byte task ID, 4-byte payload length）をlittle endianで明示的にencode/decodeする。IDは非ゼロ、payloadは設定上限以下、フレーム長は厳密一致。Rust/C++共通の固定バイト列をテストする。
+- Rust側でまず状態管理・期限・leaseを移植し、Windows Job Objectと共有メモリのライフサイクルを次に移植する。C++側は同じIPC契約からexpertのメタデータ・形式検証を追加する。Python試作は移植後に削除し、二重の本番コードを残さない。
+- Rust側にCUDAを直接持たせず、補助プロセスのC++/CUDAに閉じ込める。依存を増やさず、IPCの本番仕様は安全性・実測性能を確認して確定する。
