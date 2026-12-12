@@ -191,3 +191,16 @@ GPUのない試験用の管理層を `app/launcher/helper_manager.py` に置く�
 - lease取得時は受付停止を先に実行し、失効タスクを呼び出し側へ返す。ワーカー停止・終了確認の後にVRAMを観測する。観測不能または停止失敗ならleaseを付与しない。同時lease要求は管理ロックで直列化する。
 - lease返却は自動attachを行わない。冪等な再要求ではワーカー停止や観測を繰り返さない。プロセス操作のタイムアウトはアダプター側の契約とし、実装前に本番接続しない。
 - 試験用アダプターはGPU解放の実証ではない。予約容量の扱い、結果採用の原子性、履歴上限、永続化は引き続き本番統合の必須課題。
+
+### 段階2a・2bの再検証結果
+
+Python 3.13.5で `python -m unittest discover -s app/tests -v` を対象4ファイルのローカル再現環境に対して実行し、状態コア7件＋管理アダプター8件＝15件成功（0.011秒）。DNS制約によりリポジトリ全体はcloneできないため、以下のGit blob SHAとローカルのgit hash-objectの一致を確認した。
+
+| ファイル | Git blob SHA |
+| --- | --- |
+| app/launcher/helper_state.py | 49c1ef916fb27cd60a5c7426379d161b778493b0 |
+| app/launcher/helper_manager.py | 0a26a8b5f1a352713d61332e2d3d35d551851c43 |
+| app/tests/test_helper_state.py | 52e3d5c8af60f62f7e88df9236c2e4e92c2447ce |
+| app/tests/test_helper_manager.py | 916b7fa278d4df6f1c812c9c1eb0f0bc2dba05cd |
+
+生存確認不能時もFAULTEDへ遷移し、ワーカーの終了確認まで参照を保持する。予期しない終了後の再参加ではpollが返す失効タスクを呼び出し側で処理する必要がある。今回の試験は偽ワーカーのみ。段階1テスト、Windows Job Object、実際のCUDAワーカー・解放、IPC、API、expert数値比較は未検証または未実装。
