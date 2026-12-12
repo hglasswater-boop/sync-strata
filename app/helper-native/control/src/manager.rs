@@ -38,14 +38,10 @@ impl<W: Worker> Manager<W> {
     pub fn cancel(&mut self, task: Task) -> bool { self.control.cancel(task) }
 
     fn exited(&mut self) -> bool {
-        match self.worker.as_mut() {
-            None => true,
-            Some((_, worker)) if worker.liveness() == Liveness::Exited => {
-                self.worker = None;
-                true
-            }
-            Some(_) => false,
-        }
+        let Some((_, worker)) = self.worker.as_mut() else { return true; };
+        if worker.liveness() != Liveness::Exited { return false; }
+        self.worker = None;
+        true
     }
 
     pub fn attach(&mut self, factory: impl FnOnce() -> W, external_idle: bool,
