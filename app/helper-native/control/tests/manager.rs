@@ -35,7 +35,7 @@ fn worker(start_ok: bool, stop_ok: bool) -> (Fake, Rc<Cell<Liveness>>) {
 #[test]
 fn isolation_and_detach() {
     assert!(Manager::<Fake>::new(Control::new(4,16).unwrap(), MAIN,
-        &MAIN.to_ascii_uppercase().replacen("GPU-", "GPU-", 1), 4096).is_err());
+        &MAIN.to_ascii_uppercase(), 4096).is_err());
     let mut m = manager();
     let (w, live) = worker(true, true);
     m.attach(|| w, true, || Some(8192)).unwrap();
