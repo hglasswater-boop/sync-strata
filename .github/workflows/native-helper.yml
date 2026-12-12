@@ -1,10 +1,5 @@
 name: Native helper tests
 on:
-  push:
-    branches: [impl/detachable-helper-gpu]
-    paths:
-      - 'app/helper-native/**'
-      - '.github/workflows/native-helper.yml'
   pull_request:
     paths:
       - 'app/helper-native/**'
@@ -27,6 +22,10 @@ jobs:
         with:
           submodules: false
           persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic app/helper-native/protocol/ipc_fixture.cpp -o /tmp/helper-ipc-fixture
+          echo "STRATA_CPP_FIXTURE=/tmp/helper-ipc-fixture" >> "$GITHUB_ENV"
       - run: rustup run stable cargo test --manifest-path app/helper-native/control/Cargo.toml --offline
   cpp:
     runs-on: ubuntu-latest
