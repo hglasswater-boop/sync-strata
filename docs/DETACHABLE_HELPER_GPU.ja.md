@@ -150,10 +150,22 @@ CPU、RAM容量、3060のVRAM容量、PCIe接続幅、画面接続先、kukkiri�
 
 ## 段階1の実装契約（先行PR）
 
-- [ ] ランチャーのNVIDIA検出で物理UUIDと実際のindexを取得する。
-- [ ] 環境変数 `SYNC_PRIMARY_GPU_UUID` で明示選択する試験用の入口を追加する。未設定では既存の自動選択を維持する。設定したUUIDが不明・重複・非対応なら別GPUにフォールバックせず停止する。
-- [ ] 起動の設定とVRAM見積もりが同じ物理GPUを参照する。CUDA子プロセスにはUUIDを渡し、設定の `gpu` は既存エンジンとの互換性のため物理indexを保持する。
-- [ ] GPUなしの単体テストを追加する。旧エンジンのUUID指定時のテレメトリ、実機でのCUDA隔離と単GPU推論は別途確認する。
+- [x] ランチャーのNVIDIA検出で物理UUIDと実際のindexを取得する。
+- [x] 環境変数 `SYNC_PRIMARY_GPU_UUID` で明示選択する試験用の入口を追加する。未設定では既存の自動選択を維持する。設定したUUIDが不明・重複・非対応なら別GPUにフォールバックせず停止する。
+- [x] 起動の設定とVRAM見積もりが同じ物理GPUを参照する。CUDA子プロセスにはUUIDを渡し、設定の `gpu` は既存エンジンとの互換性のため物理indexを保持する。
+- [x] GPUなしの単体テストを追加する（実行未確認）。
+- [ ] 旧エンジンのUUID指定時のテレメトリ、実機でのCUDA隔離と単GPU推論を確認する。
 - [ ] エンジンフォーク作成後に制御面・ワーカー・expert dispatchを実装する。上流gitlinkは変更しない。
 
 この段階では補助GPUの動的参加・解放は提供しない。既存の稼働中エンジンに設定を適用するには再起動が必要。
+
+試験手順（Windows PowerShell、既存エンジン停止後）:
+
+```powershell
+nvidia-smi --query-gpu=index,uuid,name --format=csv
+$env:SYNC_PRIMARY_GPU_UUID = 'GPU-<3060の実際のUUID>'
+sync env --json
+sync up --api-only
+```
+
+単体テスト: リポジトリルートで `python -m unittest discover -s app/tests -p test_primary_gpu.py`。試験を終了する際は `Remove-Item Env:SYNC_PRIMARY_GPU_UUID` で自動選択に戻す。GPU識別・設定の変更は確認用であり、実機検証完了を意味しない。
