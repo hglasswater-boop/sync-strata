@@ -18,8 +18,8 @@ fn directory() -> PathBuf {
 fn worker(mode: &str, path: PathBuf) -> JobWorker {
     JobWorker::new(
         env::current_exe().unwrap(),
-        vec!["--exact".into(), "child_entry".into(), "--nocapture".into(), mode.into()],
-        path, "test-nonce".into(),
+        vec!["--exact".into(), "child_entry".into(), "--nocapture".into()],
+        path, mode.into(),
         Duration::from_secs(8), Duration::from_millis(200), Duration::from_secs(5),
     ).unwrap()
 }
@@ -29,7 +29,7 @@ fn worker(mode: &str, path: PathBuf) -> JobWorker {
 fn child_entry() {
     let Ok(ready) = env::var("STRATA_HELPER_READY") else { return; };
     let stop = env::var("STRATA_HELPER_STOP").unwrap();
-    let mode = env::args().last().unwrap();
+    let mode = env::var("STRATA_HELPER_NONCE").unwrap();
     assert_eq!(env::var("CUDA_VISIBLE_DEVICES").unwrap(), UUID);
     assert_eq!(env::var("CUDA_DEVICE_ORDER").unwrap(), "PCI_BUS_ID");
     if mode == "descendant" {
@@ -39,7 +39,8 @@ fn child_entry() {
     }
     if mode == "tree" {
         let _child = Command::new(env::current_exe().unwrap())
-            .args(["--exact", "child_entry", "--nocapture", "descendant"])
+            .args(["--exact", "child_entry", "--nocapture"])
+            .env("STRATA_HELPER_NONCE", "descendant")
             .spawn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while !PathBuf::from(&ready).with_file_name("descendant").exists() {
