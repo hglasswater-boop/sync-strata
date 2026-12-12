@@ -59,3 +59,11 @@ sync_env.py の _nvidia のCSV形式、ENGINE_BY_CC、_pick_nvidia、明示UUID�
 - `tests/probe.rs` 2件と `tests/manager.rs` 4件を先行追加（計16件のRustテスト）。実nvidia-smiの起動・タイムアウトは未試験。
 - `.github/workflows/native-helper.yml` を追加。Linux/WindowsのRustテストとLinux C++17テストを、対象パス変更時のみ実行する。各ジョブのtimeoutは5分。ローカルcargo/rustc未検出、GitHub Actions run一覧も確認時点で0件。したがって今回のコンパイル・試験結果は未確認。
 - Issues無効、engineフォーク未作成。既存Python起動経路は変更していない。実際のプロセス隔離・共有メモリ・HTTP・推論統合を次の移植単位とする。
+
+### 移植単位: Windows Job Object
+
+前回のCI run 48928200335 (head d1237803300da66c8a5068227e857ef0a1c92d62) は success。今回の変更とは区別する。
+
+Windows専用のRust Worker実装を追加する。外部crateなしのWin32 FFIでハンドルをRAII管理。PROC_THREAD_ATTRIBUTE_JOB_LISTを使いCreateProcessW時点でJobへ原子的に所属させる（Windows 10以降）。KILL_ON_JOB_CLOSEを設定し、Job設定または起動が失敗したら起動失敗とする。shellを介さず絶対パスから実行し、子環境は親を継承してCUDA_VISIBLE_DEVICESとCUDA_DEVICE_ORDERを上書きする。準備完了は専用ディレクトリのreadyファイル、正常停止はstopファイル（前のPython試作と同じ契約、専用ディレクトリを毎回新規作成し再利用しない）。nonceは呼び出し側の信頼済みワーカーに渡す識別子で認証ではない。起動中/停止中の期限は観測ループの期限でありOS APIの厳密な時間上限ではない。Jobの全プロセス終了とルート終了の両方を確認するまでExitedを返さない。停止失敗時はハンドルを維持し、Drop時はJobハンドルを閉じる。GPU初期化・モデルハッシュの実検証は後続。
+
+Windows実プロセス試験はRustテストバイナリ自身をワーカーとして起動し、ready/stop、強制停止、子孫を含む終了を確認する。実GPUなし。非Windowsではモジュールを公開しない。CLI/本番起動経路は未接続。
