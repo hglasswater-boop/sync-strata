@@ -3,6 +3,8 @@ pub mod state;
 pub mod gpu;
 pub mod probe;
 pub mod manager;
+#[cfg(windows)]
+pub mod windows_job;
 pub const HEADER_SIZE: usize = 24;
 pub const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 const MAGIC: &[u8; 4] = b"SHP1";
