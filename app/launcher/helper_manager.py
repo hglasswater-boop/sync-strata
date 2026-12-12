@@ -40,7 +40,8 @@ class HelperManager:
 
     def attach(self):
         with self._lock:
-            self.poll()
+            if self.state.snapshot()["state"] not in ("DETACHED", "FAULTED"):
+                raise ValueError("helper must be detached or faulted before attach")
             generation = self.state.begin_attach(
                 worker_exited=self._exited(),
                 external_idle=self._observe(self.external_idle),
