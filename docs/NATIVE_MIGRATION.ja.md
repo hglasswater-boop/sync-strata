@@ -98,3 +98,7 @@ Windows実プロセス試験はRustテストバイナリ自身をワーカーと
 - `tests/context.rs`: 旧Pythonの純粋関数を再現して採取した16種類のVRAM条件について、12通りの適合判定・8通りの自動選択・12通りの明示選択を照合する。別名解析と要約閾値を含め3テスト。
 - CI [48930164819](https://github.com/hglasswater-boop/sync-strata/actions/runs/48930164819)（head `4447ee579598dd4e472098d333d4e18f31660b90`）: Linux Rust 27件、Windows Rust 29件、Linux C++17成功。両OSでコンテキストの参照テストが成功。子プロセス用fixtureを件数に含む。既存CLI・設定ファイル・YAML・実行時APIには未接続。
 - 次の作業: 既存ランチャーのOS/設定処理を移植して互換性を確保。IPCのリング化と実expertワーカー統合は別途実装。エンジンへの変更はフォークへの書き込み権限取得後に開始する。GitHub Issuesの有効化とエンジンフォークは依然として未確認・未作成。移植完了や性能向上は宣言しない。
+
+### 移植単位: OSの既定パスとRAM/CPU観測
+
+oscompat.py の default_home/default_models_dir、mem_gib、cpu_flags を移植する。空の環境変数は未設定扱い。WindowsはLOCALAPPDATA、LinuxはXDG_CONFIG_HOME/XDG_DATA_HOMEを優先し、未設定ならユーザーホームを使う。ホーム不明時はエラー（旧Pythonの未展開 ~ を使わない）。Linuxは /proc/meminfo の MemTotal/MemAvailable（なければMemFree）をKiBからGiBに変換、最初のflags行を読む。WindowsはGlobalMemoryStatusExとIsProcessorFeaturePresent(40/41)を使用し、API失敗は観測不能とする。インストール済みRAM、プロセス管理、ポート、ACLは後続。既存起動経路は変更しない。参照fixtureと実OS観測試験を追加する。
