@@ -73,3 +73,10 @@ Windows実プロセス試験はRustテストバイナリ自身をワーカーと
 - `src/windows_job.rs` にWindows 10以降のJob Objectアダプターを追加。外部crateなし。生成時にJOB_LISTでJobへ所属、KILL_ON_JOB_CLOSE、子環境のGPU UUID固定、ready/stop、期限後のJob単位強制終了、全プロセス終了確認を実装。Worker traitに接続済みだが本番エンジンとは未接続。
 - `tests/windows_job.rs` を先行追加。CI [48929281925](https://github.com/hglasswater-boop/sync-strata/actions/runs/48929281925) の head `af81cd7c3ad0c04749f543c6b71a23ee7b6f6518` について各ジョブ結果とRustログを確認。Windows Rust 20件成功（うち4件はWindows専用テスト登録、child_entryは起動用fixture）、Linux Rust 16件成功、Linux C++17成功。正常停止・子孫を伴う強制終了・既存ディレクトリ保護をWindows CIで確認した。
 - 親の強制終了時のJob解放、実CUDA/VRAM、実機・本番API・エンジン統合は未試験。親異常終了後の一時ディレクトリ回収も後続。今回は既存Python経路を削除しない。Issues無効、エンジンフォーク未作成の制約は継続。
+
+### 移植単位: mmap IPCと試験CLI
+
+- Rustの `ipc` はSHP1フレームを専用ディレクトリの `<task>.request` / `<task>.result` に格納する。固定長・little endianヘッダーは既存codecを使う。所有者が新規作成したディレクトリだけを削除する。ローカルの信頼済み単一writerを前提とし、公開後は内容変更・切詰めを禁止する。外部から書き込める場所に配置しない。
+- Rust側はWindows/Linuxの読み取り専用mmapを使用する。公開は一時ファイルへの完全な書込み後、同じディレクトリでhard linkにより既存結果を上書きせず行う。Windows NTFS/Linuxのhard link対応ファイルシステムを前提とする。公開失敗はCPUへ戻す。ファイルの再利用はしない。最大64タスク/64MiB合計を超える構成は拒否。タイムアウト・取消・異なる世代・重複結果は採用しない。実際のGPU演算と結果コミットの原子性は後続。mmapを使うのは読取りであり、書込みは通常のファイルI/Oとする。
+- C++側の試験workerは同じフレームを読み、payloadを反転して結果を公開する（expert演算ではない）。CIでRustの親からC++実行ファイルへ往復する。Linux/WindowsのRust試験ではRust子プロセスでも往復する。本番の低遅延リング・通知機構は別途必要。
+- Rust試験CLIは既存probeを使い `sync-native gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH` を提供する。出力は選択GPUのindex, UUID, engine, memory MiBのタブ区切り。既存 `sync env --json` の互換実装ではないため切り替えない。
