@@ -108,6 +108,11 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(op.state, "failed")
         self.assertEqual(self.workers, [])
 
+    def test_attach_after_unexpected_exit_without_poll(self):
+        g = self.m.attach()
+        self.workers[0].running = False
+        self.assertGreater(self.m.attach(), g)
+
     def test_poll_detects_unexpected_exit(self):
         self.m.attach()
         task = self.m.state.submit()
