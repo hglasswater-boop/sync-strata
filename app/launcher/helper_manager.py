@@ -84,6 +84,12 @@ class HelperManager:
     def poll(self):
         with self._lock:
             generation = self._worker_generation
-            if generation is not None and self._exited():
-                return self.state.fault(generation)
-            return ()
+            if generation is None:
+                return ()
+            exited = self._observe(self._worker.exited)
+            if exited is False:
+                return ()
+            if exited is True:
+                self._worker = None
+                self._worker_generation = None
+            return self.state.fault(generation)
