@@ -32,3 +32,35 @@ fn actual_os_observation() {
     assert!(total > 0.0 && available >= 0.0 && available <= total);
     let _ = cpu_flags();
 }
+
+
+#[test]
+fn reference_tcp_ports() {
+    use sync_helper_control::os::{parse_proc_tcp, parse_windows_tcp_table};
+    use std::collections::BTreeSet;
+    let proc = "sl local_address rem_address st\n 0: 0100007F:1F90 00000000:0000 0A\n 1: 00000000:1234 00000000:0000 01\n 2: 00000000000000000000000000000000:1F90 0:0 0A\n 3: 00000000:01BB 0:0 0A\n";
+    assert_eq!(parse_proc_tcp(proc), Some(BTreeSet::from([443, 8080])));
+    assert_eq!(parse_proc_tcp("header\n0: invalid 0:0 0A\n"), None);
+    assert_eq!(parse_proc_tcp("header\n"), Some(BTreeSet::new()));
+    for (row, offset) in [(24, 8), (56, 20)] {
+        let mut bytes = vec![0; 4 + 2 * row];
+        bytes[..4].copy_from_slice(&2u32.to_le_bytes());
+        for i in 0..2 {
+            let at = 4 + i * row + offset;
+            bytes[at..at+2].copy_from_slice(&8080u16.to_be_bytes());
+        }
+        assert_eq!(parse_windows_tcp_table(&bytes, row == 56), Some(BTreeSet::from([8080])));
+        assert_eq!(parse_windows_tcp_table(&bytes[..bytes.len()-1], row == 56), None);
+    }
+}
+
+#[test]
+fn actual_tcp_listener() {
+    use std::net::TcpListener;
+    use sync_helper_control::os::listen_ports;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    assert!(listen_ports().expect("TCP table observation").contains(&listener.local_addr().unwrap().port()));
+    if let Ok(listener6) = TcpListener::bind(("::1", 0)) {
+        assert!(listen_ports().expect("IPv6 table observation").contains(&listener6.local_addr().unwrap().port()));
+    }
+}

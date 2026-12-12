@@ -102,3 +102,9 @@ Windows実プロセス試験はRustテストバイナリ自身をワーカーと
 ### 移植単位: OSの既定パスとRAM/CPU観測
 
 oscompat.py の default_home/default_models_dir、mem_gib、cpu_flags を移植する。空の環境変数は未設定扱い。WindowsはLOCALAPPDATA、LinuxはXDG_CONFIG_HOME/XDG_DATA_HOMEを優先し、未設定ならユーザーホームを使う。ホーム不明時はエラー（旧Pythonの未展開 ~ を使わない）。Linuxは /proc/meminfo の MemTotal/MemAvailable（なければMemFree）をKiBからGiBに変換、最初のflags行を読む。WindowsはGlobalMemoryStatusExとIsProcessorFeaturePresent(40/41)を使用し、API失敗は観測不能とする。インストール済みRAM、プロセス管理、ポート、ACLは後続。既存起動経路は変更しない。参照fixtureと実OS観測試験を追加する。
+
+### 移植単位: TCP待受ポートの検出
+
+PR #1で追跡（Issues無効）。oscompat.py の listen_ports を Rust os モジュールへ移植する。TCP接続や外部コマンドを使わず、Linuxでは /proc/net/tcp と tcp6 の状態 0A のローカルポートを16進数から読み、Windowsでは GetExtendedTcpTable の TCP_TABLE_OWNER_PID_LISTENER (3) の IPv4/IPv6 表を読む。重複は集合にまとめる。Linuxで存在しない表は旧実装同様に省略し、その他のI/O失敗・不正な待受行は観測不能とする。WindowsではAPI失敗、不正な行数、サイズ上限超過を観測不能とし、サイズ変化には上限付きで再試行する。従来と異なり観測失敗を空集合とは区別する。ポート取得は瞬間の観測であり、空きポートの予約を保証しない。
+
+先に参照形式のfixture（IPv4/IPv6、非LISTEN、重複、ネットワークバイト順、切詰め）とループバックの実TCP listener試験を追加する。既存Pythonランチャーへの接続は後続。CI結果は実行完了後にPRに記録する。

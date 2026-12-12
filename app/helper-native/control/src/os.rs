@@ -87,3 +87,78 @@ pub use win::{memory_gib,cpu_flags};
 pub fn memory_gib() -> Option<(f64,f64)> { None }
 #[cfg(not(any(windows,target_os = "linux")))]
 pub fn cpu_flags() -> (bool,bool) { (false,false) }
+
+
+use std::collections::BTreeSet;
+
+/// Linux /proc/net/tcp{,6}: only local endpoints in TCP_LISTEN.
+pub fn parse_proc_tcp(input: &str) -> Option<BTreeSet<u16>> {
+    let mut ports = BTreeSet::new();
+    for line in input.lines().skip(1) {
+        let mut fields = line.split_whitespace();
+        let local = fields.nth(1);
+        if fields.nth(1) != Some("0A") { continue; }
+        let (_, port) = local?.rsplit_once(':')?;
+        ports.insert(u16::from_str_radix(port, 16).ok()?);
+    }
+    Some(ports)
+}
+
+/// MIB_TCP{6}TABLE_OWNER_PID: DWORD count followed by fixed-width rows.
+pub fn parse_windows_tcp_table(bytes: &[u8], ipv6: bool) -> Option<BTreeSet<u16>> {
+    let count = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+    let (row, offset) = if ipv6 { (56, 20) } else { (24, 8) };
+    let rows = bytes.get(4..4usize.checked_add(count.checked_mul(row)?)?)?;
+    Some(rows.chunks_exact(row).map(|r| u16::from_be_bytes([r[offset], r[offset+1]])).collect())
+}
+
+#[cfg(target_os = "linux")]
+pub fn listen_ports() -> Option<BTreeSet<u16>> {
+    let mut ports = BTreeSet::new();
+    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        match std::fs::read_to_string(path) {
+            Ok(input) => ports.extend(parse_proc_tcp(&input)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return None,
+        }
+    }
+    Some(ports)
+}
+
+#[cfg(windows)]
+pub fn listen_ports() -> Option<BTreeSet<u16>> {
+    use std::ffi::c_void;
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn GetExtendedTcpTable(table: *mut c_void, size: *mut u32, order: i32,
+            family: u32, class: u32, reserved: u32) -> u32;
+    }
+    const INSUFFICIENT_BUFFER: u32 = 122;
+    let mut ports = BTreeSet::new();
+    for family in [2u32, 23] {
+        let mut size = 0u32;
+        let status = unsafe { GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, family, 3, 0) };
+        if status != INSUFFICIENT_BUFFER { return None; }
+        let mut complete = false;
+        for _ in 0..4 {
+            if !(4..=64 * 1024 * 1024).contains(&size) { return None; }
+            // DWORD-aligned storage for the Windows API.
+            let mut buffer = vec![0u32; (size as usize + 3) / 4];
+            let capacity = buffer.len() * 4;
+            size = capacity as u32;
+            let status = unsafe { GetExtendedTcpTable(buffer.as_mut_ptr().cast(), &mut size, 0, family, 3, 0) };
+            if status == INSUFFICIENT_BUFFER { continue; }
+            if status != 0 || size as usize > capacity { return None; }
+            // The initialized allocation remains alive for the whole read.
+            let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), size as usize) };
+            ports.extend(parse_windows_tcp_table(bytes, family == 23)?);
+            complete = true;
+            break;
+        }
+        if !complete { return None; }
+    }
+    Some(ports)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn listen_ports() -> Option<BTreeSet<u16>> { None }
