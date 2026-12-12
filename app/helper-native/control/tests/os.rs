@@ -64,3 +64,44 @@ fn actual_tcp_listener() {
         assert!(listen_ports().expect("IPv6 table observation").contains(&listener6.local_addr().unwrap().port()));
     }
 }
+
+
+#[test]
+fn reference_installed_memory_values() {
+    use sync_helper_control::os::{installed_override, installed_bytes_gib};
+    assert_eq!(installed_override(Some(" 64.125 ")), Some(64.125));
+    for value in ["", "bad", "nan", "inf", "-1", "0"] {
+        assert_eq!(installed_override(Some(value)), None);
+    }
+    assert_eq!(installed_override(None), None);
+    assert_eq!(installed_bytes_gib(64 * 1024u64.pow(3)), Some(64.0));
+    assert_eq!(installed_bytes_gib(5 * 1024u64.pow(3) / 4), Some(1.2));
+    assert_eq!(installed_bytes_gib(7 * 1024u64.pow(3) / 4), Some(1.8));
+    assert_eq!(installed_bytes_gib(0), None);
+}
+
+#[test]
+fn reference_sysfs_installed_memory() {
+    use sync_helper_control::os::installed_from_sysfs;
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    let base = std::env::temp_dir().join(format!("sync-ram-{}-{}", std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&base).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+    let _cleanup = Cleanup(base.clone());
+    fs::write(base.join("block_size_bytes"), "40000000\n").unwrap();
+    for name in ["memory0", "memory1", "memory2", "memory3x", "memory"] {
+        fs::create_dir(base.join(name)).unwrap();
+    }
+    fs::write(base.join("memory0/online"), "1\n").unwrap();
+    fs::write(base.join("memory1/online"), "0\n").unwrap();
+    // memory2 has no online attribute: the reference counts it.
+    assert_eq!(installed_from_sysfs(&base), Some(2.0));
+    fs::write(base.join("block_size_bytes"), "invalid").unwrap();
+    assert_eq!(installed_from_sysfs(&base), None);
+    fs::write(base.join("block_size_bytes"), "ffffffffffffffff").unwrap();
+    assert_eq!(installed_from_sysfs(&base), None);
+}

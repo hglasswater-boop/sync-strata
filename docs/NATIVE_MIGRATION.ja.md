@@ -108,3 +108,11 @@ oscompat.py の default_home/default_models_dir、mem_gib、cpu_flags を移植�
 PR #1で追跡（Issues無効）。oscompat.py の listen_ports を Rust os モジュールへ移植する。TCP接続や外部コマンドを使わず、Linuxでは /proc/net/tcp と tcp6 の状態 0A のローカルポートを16進数から読み、Windowsでは GetExtendedTcpTable の TCP_TABLE_OWNER_PID_LISTENER (3) の IPv4/IPv6 表を読む。重複は集合にまとめる。Linuxで存在しない表は旧実装同様に省略し、その他のI/O失敗・不正な待受行は観測不能とする。WindowsではAPI失敗、不正な行数、サイズ上限超過を観測不能とし、サイズ変化には上限付きで再試行する。従来と異なり観測失敗を空集合とは区別する。ポート取得は瞬間の観測であり、空きポートの予約を保証しない。
 
 先に参照形式のfixture（IPv4/IPv6、非LISTEN、重複、ネットワークバイト順、切詰め）とループバックの実TCP listener試験を追加する。既存Pythonランチャーへの接続は後続。CI結果は実行完了後にPRに記録する。
+
+### TCP待受ポートの検証記録
+
+コミット `252ee7aeff338e17176734b6b8e1d2419cb25e52` の CI [48956287711](https://github.com/hglasswater-boop/sync-strata/actions/runs/48956287711) は completed / success。既存ランチャーへの接続と利用者の実機検証は未実施。
+
+### 移植単位: 搭載RAMの取得
+
+Issues無効のためPR #1で追跡。oscompat.py の installed_mem_gib をRust osモジュールに移す。SYNC_RAM_INSTALLED_GIB が有効な正の有限数なら優先し、空・不正・非有限・非正値はOS観測に戻す（旧実装は非有限・非正値も受理した）。Windowsは GetPhysicallyInstalledSystemMemory のKiB値を優先し、失敗時は SystemRoot 配下のWindows PowerShellを絶対パスで直接起動して Win32_PhysicalMemory の容量合計を取得する。既存の上限付きコマンド実行を共有し、30秒・1MiB上限、失敗は不明。Linuxは sysfs の block_size_bytes と memory+ASCII数字のエントリを使い、online が読めて 1 以外なら除外、読めなければ旧実装同様に数える。空集合・ゼロ・オーバーフロー・観測不能はNone。OS値はGiB小数1桁に最近接偶数丸め。UMA等で減る可視RAMとは区別し、観測不能時の可視RAMへのフォールバックは呼出側の責務。参照値・sysfs fixture・異常入力を先にテストに固定する。既存Python経路は接続・互換検証まで保持。

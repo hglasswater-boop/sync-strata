@@ -65,6 +65,7 @@ mod win {
     extern "system" {
         fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
         fn IsProcessorFeaturePresent(feature: u32) -> i32;
+        fn GetPhysicallyInstalledSystemMemory(kib: *mut u64) -> i32;
     }
     pub fn memory_gib() -> Option<(f64,f64)> {
         let mut status = MemoryStatus {
@@ -75,6 +76,20 @@ mod win {
         if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 || status.total == 0
             || status.available > status.total { return None; }
         Some((status.total as f64 / 1073741824.0, status.available as f64 / 1073741824.0))
+    }
+    pub(super) fn installed_memory() -> Option<f64> {
+        let mut kib = 0u64;
+        if unsafe { GetPhysicallyInstalledSystemMemory(&mut kib) } != 0 && kib != 0 {
+            if let Some(value) = kib.checked_mul(1024).and_then(super::installed_bytes_gib) {
+                return Some(value);
+            }
+        }
+        let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot")?)
+            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let output = crate::probe::bounded_query(&exe, &["-NoProfile", "-NonInteractive", "-Command",
+            "(Get-CimInstance Win32_PhysicalMemory | Measure-Object Capacity -Sum).Sum"],
+            std::time::Duration::from_secs(30)).ok()?;
+        super::installed_bytes_gib(output.trim().parse().ok()?)
     }
     pub fn cpu_flags() -> (bool,bool) {
         unsafe { (IsProcessorFeaturePresent(40) != 0, IsProcessorFeaturePresent(41) != 0) }
@@ -162,3 +177,50 @@ pub fn listen_ports() -> Option<BTreeSet<u16>> {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn listen_ports() -> Option<BTreeSet<u16>> { None }
+
+
+/// Test override, not an OS measurement.
+pub fn installed_override(value: Option<&str>) -> Option<f64> {
+    let value: f64 = value?.trim().parse().ok()?;
+    (value.is_finite() && value > 0.0).then_some(value)
+}
+
+/// Round measured bytes to tenths of a GiB, ties to even.
+pub fn installed_bytes_gib(bytes: u64) -> Option<f64> {
+    if bytes == 0 { return None; }
+    let scaled = u128::from(bytes) * 10;
+    let unit = 1u128 << 30;
+    let whole = scaled / unit;
+    let rest = scaled % unit;
+    let up = rest * 2 > unit || (rest * 2 == unit && whole % 2 != 0);
+    Some((whole + u128::from(up)) as f64 / 10.0)
+}
+
+pub fn installed_from_sysfs(base: &Path) -> Option<f64> {
+    let block = std::fs::read_to_string(base.join("block_size_bytes")).ok()?;
+    let bytes = u64::from_str_radix(block.trim(), 16).ok()?;
+    let mut count = 0u64;
+    for entry in std::fs::read_dir(base).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        let Some(suffix) = name.to_str().and_then(|s| s.strip_prefix("memory")) else { continue; };
+        if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) { continue; }
+        if let Ok(online) = std::fs::read_to_string(entry.path().join("online")) {
+            if online.trim() != "1" { continue; }
+        }
+        count = count.checked_add(1)?;
+    }
+    installed_bytes_gib(count.checked_mul(bytes)?)
+}
+
+pub fn installed_mem_gib() -> Option<f64> {
+    if let Some(value) = installed_override(std::env::var("SYNC_RAM_INSTALLED_GIB").ok().as_deref()) {
+        return Some(value);
+    }
+    #[cfg(windows)]
+    { win::installed_memory() }
+    #[cfg(target_os = "linux")]
+    { installed_from_sysfs(Path::new("/sys/devices/system/memory")) }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    { None }
+}

@@ -37,8 +37,8 @@ pub fn driver_ok(have: &str, need: &str) -> bool {
     a >= b
 }
 
-fn query(exe: &Path, args: &[&str]) -> io::Result<String> {
-    if !exe.is_absolute() { return Err(io::Error::new(io::ErrorKind::InvalidInput, "absolute nvidia-smi path required")); }
+pub(crate) fn bounded_query(exe: &Path, args: &[&str], timeout: Duration) -> io::Result<String> {
+    if !exe.is_absolute() { return Err(io::Error::new(io::ErrorKind::InvalidInput, "absolute executable path required")); }
     let mut cmd = Command::new(exe);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
@@ -53,7 +53,7 @@ fn query(exe: &Path, args: &[&str]) -> io::Result<String> {
         let mut output = Vec::new();
         let result = stdout.take(MAX_OUTPUT + 1).read_to_end(&mut output).and_then(|_| {
             if output.len() as u64 > MAX_OUTPUT {
-                Err(io::Error::new(io::ErrorKind::InvalidData, "nvidia-smi output limit"))
+                Err(io::Error::new(io::ErrorKind::InvalidData, "command output limit"))
             } else {
                 String::from_utf8(output).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
             }
@@ -65,7 +65,7 @@ fn query(exe: &Path, args: &[&str]) -> io::Result<String> {
         let _ = child.wait();
         return Err(e);
     }
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let mut output = None;
     let result = loop {
         if output.is_none() {
@@ -77,13 +77,13 @@ fn query(exe: &Path, args: &[&str]) -> io::Result<String> {
             }
         }
         match child.try_wait() {
-            Ok(Some(status)) if !status.success() => break Err(io::Error::new(io::ErrorKind::Other, "nvidia-smi failed")),
+            Ok(Some(status)) if !status.success() => break Err(io::Error::new(io::ErrorKind::Other, "command failed")),
             Ok(Some(_)) if output.is_some() => break Ok(output.take().unwrap()),
             Ok(_) => {},
             Err(e) => break Err(e),
         }
         if Instant::now() >= deadline {
-            break Err(io::Error::new(io::ErrorKind::TimedOut, "nvidia-smi timed out"));
+            break Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"));
         }
         thread::sleep(Duration::from_millis(10));
     };
@@ -92,6 +92,10 @@ fn query(exe: &Path, args: &[&str]) -> io::Result<String> {
         let _ = child.wait();
     }
     result
+}
+
+fn query(exe: &Path, args: &[&str]) -> io::Result<String> {
+    bounded_query(exe, args, TIMEOUT)
 }
 
 pub fn inventory(exe: &Path) -> io::Result<Vec<Gpu>> {
