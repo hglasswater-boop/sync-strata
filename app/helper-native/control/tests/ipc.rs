@@ -6,15 +6,16 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 fn directory() -> PathBuf {
     env::temp_dir().join(format!("strata-ipc-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
 }
-fn mailbox() -> Mailbox { Mailbox::create(directory(), 7, 3, 64).unwrap() }
+// The tests own each private directory and never modify a file while mapped.
+fn mailbox() -> Mailbox { unsafe { Mailbox::create(directory(), 7, 3, 64) }.unwrap() }
 
 #[test]
 fn child_entry() {
     let Ok(dir) = env::var("STRATA_IPC_FIXTURE") else { return; };
     let path = PathBuf::from(dir);
-    let mut payload = read_request(&path, 7, 1, 64).unwrap();
+    let mut payload = unsafe { read_request(&path, 7, 1, 64) }.unwrap();
     payload.reverse();
-    write_result(&path, 7, 1, &payload, 64).unwrap();
+    unsafe { write_result(&path, 7, 1, &payload, 64) }.unwrap();
 }
 
 #[test]
@@ -48,9 +49,9 @@ fn late_duplicate_invalid_and_capacity() {
     let t = m.submit(1, b"a", now, Duration::from_millis(1)).unwrap();
     assert_eq!(m.poll(t, now).unwrap(), None);
     assert!(m.poll(t, now + Duration::from_millis(1)).is_err());
-    write_result(m.directory(), 7, 1, b"x", 64).unwrap();
+    unsafe { write_result(m.directory(), 7, 1, b"x", 64) }.unwrap();
     assert!(m.poll(t, now).is_err());
-    assert!(write_result(m.directory(), 7, 1, b"y", 64).is_err());
+    assert!(unsafe { write_result(m.directory(), 7, 1, b"y", 64) }.is_err());
     assert!(m.submit(1, b"x", now, Duration::from_secs(1)).is_err());
     let t2 = m.submit(2, b"", now, Duration::from_secs(1)).unwrap();
     assert!(m.cancel(t2));
@@ -69,12 +70,22 @@ fn late_duplicate_invalid_and_capacity() {
 fn refuses_existing_directory_and_wrong_generation() {
     let dir = directory();
     fs::create_dir(&dir).unwrap();
-    assert!(Mailbox::create(dir.clone(), 7, 3, 64).is_err());
+    assert!(unsafe { Mailbox::create(dir.clone(), 7, 3, 64) }.is_err());
     assert!(dir.exists());
     fs::remove_dir(dir).unwrap();
     let mut m = mailbox();
     m.submit(1, b"x", Instant::now(), Duration::from_secs(1)).unwrap();
-    assert!(read_request(m.directory(), 8, 1, 64).is_err());
-    assert!(write_result(m.directory(), 8, 1, b"x", 64).is_err());
+    assert!(unsafe { read_request(m.directory(), 8, 1, 64) }.is_err());
+    assert!(unsafe { write_result(m.directory(), 8, 1, b"x", 64) }.is_err());
     m.close(true).unwrap();
+}
+
+#[test]
+fn repeated_close_does_not_remove_recreated_path() {
+    let mut m = mailbox();
+    m.close(true).unwrap();
+    fs::create_dir(m.directory()).unwrap();
+    m.close(true).unwrap();
+    assert!(m.directory().exists());
+    fs::remove_dir(m.directory()).unwrap();
 }
