@@ -1,4 +1,5 @@
-//! Native helper protocol. No CUDA or external dependencies.
+//! Native helper protocol and control. No CUDA or external dependencies.
+pub mod state;
 pub const HEADER_SIZE: usize = 24;
 pub const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 const MAGIC: &[u8; 4] = b"SHP1";
