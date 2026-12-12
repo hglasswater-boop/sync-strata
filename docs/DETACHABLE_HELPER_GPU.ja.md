@@ -204,3 +204,10 @@ Python 3.13.5で `python -m unittest discover -s app/tests -v` を対象4ファ�
 | app/tests/test_helper_manager.py | 916b7fa278d4df6f1c812c9c1eb0f0bc2dba05cd |
 
 生存確認不能時もFAULTEDへ遷移し、ワーカーの終了確認まで参照を保持する。予期しない終了後の再参加ではpollが返す失効タスクを呼び出し側で処理する必要がある。今回の試験は偽ワーカーのみ。段階1テスト、Windows Job Object、実際のCUDAワーカー・解放、IPC、API、expert数値比較は未検証または未実装。
+
+## 段階2c: Windows Job Objectによるプロセス隔離
+
+- 管理側の固定コマンド（絶対パスの実行ファイル、shellなし）を使用し、WindowsではJob Objectに所属させてから実行を開始する。CREATE_SUSPENDEDで生成し、KILL_ON_JOB_CLOSEを設定したJobに割り当て、成功後だけResumeThreadする。親の異常終了でJobハンドルが閉じる場合にも子を残さない。Jobへの割当失敗時は停止したままのプロセスを終了させる。
+- プロセスの起動とモデル準備完了は別。試験用プロトコルではワーカーごとの専用一時ディレクトリ内のreadyファイル（内容はランダムなnonce）で準備完了を通知し、stopファイルで正常終了を要求する。環境変数でパスとnonceを渡す。これはローカルの信頼済みワーカー向けで、本番のモデル・pack・レイアウトハッシュ検証やexpert IPCではない。
+- 期限までに正常終了しない場合はそのJobだけをTerminateJobObjectする。JobのActiveProcesses=0とルートプロセスの終了を確認するまで、ハンドル・ワーカー参照を保持し、解放成功としない。ルートのみ終了して子が残る場合は生存状態不明として管理層をFAULTEDにする。
+- Windows以外ではこのアダプターを起動不可とする。Windows APIの実機検証は別途必要。偽Jobバックエンドでready/stop/強制終了/観測不能の契約をテストする。本番APIやエンジンへの接続は行わない。
