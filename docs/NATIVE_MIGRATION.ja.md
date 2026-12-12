@@ -91,3 +91,10 @@ Windows実プロセス試験はRustテストバイナリ自身をワーカーと
 ### 移植単位: コンテキスト選択
 
 `app/launcher/sync_ctx.py` の parse_context、parse_kv、kv_gib、room_gib、fit、resolve、dsh_numbers の純粋な選択規則をRustへ移植する。設定I/O、YAMLパッチ、実行中のログ監視、CLIのJSON互換は後続。既存の32K/64K/128K/256K、k8v4/k8/k4のエンジン名と別名、VRAM未知時の既定値、選択優先順位、丸め済みKV見積り・要約閾値を保持。入力は文書化されたASCII数値/別名を中心に受け付ける。負のVRAM・非有限数はRust側で明示的に拒否（旧実装と異なる異常値の扱い）。旧Pythonの関数で期待値を採取し、Rustのテストに固定する。現在の見積りは実測による仮の目安であり、移植によってVRAM容量や性能が改善することを意味しない。
+
+### コンテキスト選択の実装記録
+
+- `src/context.rs`: 32K～256Kの入力・KV形式の別名解析、VRAMによる適合判定、組み合わせ自動選択、dsh要約閾値計算をRustに移植。既存の設定値を保持し、未知VRAM時の既定値も同等とした。異常な負値・非有限値は拒否。
+- `tests/context.rs`: 旧Pythonの純粋関数を再現して採取した16種類のVRAM条件について、12通りの適合判定・8通りの自動選択・12通りの明示選択を照合する。別名解析と要約閾値を含め3テスト。
+- CI [48930164819](https://github.com/hglasswater-boop/sync-strata/actions/runs/48930164819)（head `4447ee579598dd4e472098d333d4e18f31660b90`）: Linux Rust 27件、Windows Rust 29件、Linux C++17成功。両OSでコンテキストの参照テストが成功。子プロセス用fixtureを件数に含む。既存CLI・設定ファイル・YAML・実行時APIには未接続。
+- 次の作業: 既存ランチャーのOS/設定処理を移植して互換性を確保。IPCのリング化と実expertワーカー統合は別途実装。エンジンへの変更はフォークへの書き込み権限取得後に開始する。GitHub Issuesの有効化とエンジンフォークは依然として未確認・未作成。移植完了や性能向上は宣言しない。
