@@ -34,3 +34,7 @@ Pythonの実行時依存をなくす。既存のC++/CUDA推論エンジンとRus
 ### 最初の移植単位
 
 状態コアのRust移植。generationとtask IDは非ゼロ、オーバーフロー時は失敗。操作IDとlease IDはプロセス内単調採番（本番APIの外部IDには別途安全なopaque IDが必要）。履歴は上限到達時に新規受付を拒否し、既存の冪等要求は応答する。再起動を跨ぐ永続化・API認証・VRAM予約・結果コミットの同期は統合時に実装。Rustライブラリでは &mut self による単一所有を採用し、複数スレッドの共有時は呼び出し側のMutexで囲む。
+
+### 次の移植単位: NVIDIA検出の純粋関数
+
+sync_env.py の _nvidia のCSV形式、ENGINE_BY_CC、_pick_nvidia、明示UUID選択をRustへ移植する。GPU不在・重複UUIDは失敗し、明示選択では他GPUへ自動変更しない。物理indexは列から読む。VRAMは整数MiBで保持し、表示用GiBの丸めは後の互換JSON層で行う。自動選択時の順位は既存の対応有無、非experimental、丸めたVRAM GiB、CCの順、同順位は先頭。異常CSV（非有限数・負値）は除外する。AMD/Intel・driver/CPU/RAM検査、実際のnvidia-smi起動・タイムアウト・JSON契約は後続であり、今回の関数だけでランチャーを置換しない。
