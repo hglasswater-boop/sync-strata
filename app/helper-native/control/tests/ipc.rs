@@ -32,9 +32,13 @@ fn child_round_trip() {
     m.close(true).unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn cpp_round_trip() {
-    let Ok(exe) = env::var("STRATA_CPP_FIXTURE") else { return; };
+    let Ok(exe) = env::var("STRATA_CPP_FIXTURE") else {
+        assert!(env::var_os("CI").is_none(), "C++ fixture missing in CI");
+        return;
+    };
     let mut m = mailbox();
     let t = m.submit(1, b"abc", Instant::now(), Duration::from_secs(10)).unwrap();
     assert!(Command::new(exe).arg(m.directory()).status().unwrap().success());
