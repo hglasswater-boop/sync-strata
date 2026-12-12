@@ -117,6 +117,17 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.m.poll(), (task,))
         self.assertGreater(self.m.attach(), g)
 
+    def test_unknown_liveness_faults_without_losing_worker(self):
+        self.m.attach()
+        task = self.m.state.submit()
+        w = self.workers[0]
+        w.exited = lambda: None
+        self.assertEqual(self.m.poll(), (task,))
+        self.assertEqual(self.m.state.snapshot()["state"], "FAULTED")
+        with self.assertRaises(ValueError):
+            self.m.attach()
+        self.assertEqual(len(self.workers), 1)
+
     def test_poll_detects_unexpected_exit(self):
         self.m.attach()
         task = self.m.state.submit()
