@@ -40,6 +40,7 @@ class HelperManager:
 
     def attach(self):
         with self._lock:
+            self.poll()
             generation = self.state.begin_attach(
                 worker_exited=self._exited(),
                 external_idle=self._observe(self.external_idle),
@@ -50,7 +51,7 @@ class HelperManager:
                            CUDA_DEVICE_ORDER="PCI_BUS_ID")
                 self._worker = self.worker_factory()
                 self._worker_generation = generation
-                if self._worker.start(env) is not True or self._exited():
+                if self._worker.start(env) is not True or self._observe(self._worker.exited) is not False:
                     raise RuntimeError("worker readiness not verified")
                 if not self.state.ready(generation):
                     raise RuntimeError("worker generation invalidated")
