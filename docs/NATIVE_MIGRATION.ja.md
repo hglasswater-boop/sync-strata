@@ -44,3 +44,10 @@ sync_env.py の _nvidia のCSV形式、ENGINE_BY_CC、_pick_nvidia、明示UUID�
 - Rust制御コア `app/helper-native/control/src/state.rs` とGPU検出・選択 `src/gpu.rs` を追加。外部crate依存なし。先に `tests/state.rs` 4件、`tests/gpu.rs` 4件を追加。既存frameテスト2件と合わせ10件のRustテストを用意した。
 - 確認コマンド: `cargo test --manifest-path app/helper-native/control/Cargo.toml`、`cargo fmt --manifest-path app/helper-native/control/Cargo.toml -- --check`。実行環境でcargo/rustcが見つからないためビルド・実行は未確認（静的確認のみ）。fmtも未確認。Windows/Linux実機未検証。
 - 今回はライブラリの移植のみ。既存Pythonの起動経路・パッケージング・engine gitlinkは未変更。旧コードの削除は互換テストと接続の確認後。状態履歴の上限到達時は新規操作を拒否するため、サービス本番化前に安全な履歴の永続化/廃棄方針を実装する。GPU検出の整数MiBはnvidia-smiの通常出力を想定し、既存のfloat入力と異なるため互換fixtureを拡充する。
+
+### 移植単位: GPU観測・ワーカー管理
+
+- RustのGPU観測は固定nvidia-smi引数を使用。呼び出し側から絶対パスを指定し、shellを経由しない。stdoutは1MiB以下、stderrは破棄、10秒以内に終了確認と出力読取りを行う。失敗時は観測不明とする。Windowsはウィンドウ非表示。直接子の停止のみを扱い、任意の子孫を起動するコマンドには使わない。OSによるプロセス生成/kill/wait自体の厳密な期限は保証しない。
+- GPU空き容量は物理UUIDを指定し、UUIDと整数MiBの1行のみを受理する。N/A・重複・別UUID・失敗はNone相当。GPU全体の空き容量であり外部利用の終了証明ではない。
+- Rust管理層はWorker traitに未起動インスタンスを渡し、起動前に参照を保持する。生存確認はRunning/Exited/Unknownの区別を行い、UnknownではREADYを維持しない。GPU UUIDを正規形式で検査し、メインと同じUUIDなら拒否（大文字小文字を区別しない）。startは準備完了を検証してから成功、stopは終了要求のみ、終了確認は別途行う。失効タスクを呼び出し側に返し、停止失敗時にはleaseを発行しない。管理層は単一所有で同期型の試作。本番Windows Job Object/IPC・非同期API・実CUDAは後続。
+- CIはRustテストのビルド確認を目的として、変更対象を絞った短時間のLinux/Windowsジョブを追加できる場合に限る。実行結果を取得できない場合は成功扱いしない。
