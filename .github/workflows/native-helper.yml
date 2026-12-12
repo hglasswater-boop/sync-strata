@@ -1,0 +1,40 @@
+name: Native helper tests
+on:
+  push:
+    branches: [impl/detachable-helper-gpu]
+    paths:
+      - 'app/helper-native/**'
+      - '.github/workflows/native-helper.yml'
+  pull_request:
+    paths:
+      - 'app/helper-native/**'
+      - '.github/workflows/native-helper.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-helper-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+          persist-credentials: false
+      - run: rustup run stable cargo test --manifest-path app/helper-native/control/Cargo.toml --offline
+  cpp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic app/helper-native/protocol/test_frame.cpp -o /tmp/helper-frame-test
+          /tmp/helper-frame-test
