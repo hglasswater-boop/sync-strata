@@ -60,7 +60,7 @@ fn vram_rank(mib: u64) -> u128 {
     let n = u128::from(mib) * 10;
     let q = n / 1024;
     let r = n % 1024;
-    q + u128::from(r > 512 || (r == 512 && q % 2 == 1))
+    q + if r > 512 || (r == 512 && q % 2 == 1) { 1 } else { 0 }
 }
 
 fn rank(gpu: &Gpu) -> (bool, bool, u128, f64) {
