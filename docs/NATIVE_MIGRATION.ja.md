@@ -38,3 +38,9 @@ Pythonの実行時依存をなくす。既存のC++/CUDA推論エンジンとRus
 ### 次の移植単位: NVIDIA検出の純粋関数
 
 sync_env.py の _nvidia のCSV形式、ENGINE_BY_CC、_pick_nvidia、明示UUID選択をRustへ移植する。GPU不在・重複UUIDは失敗し、明示選択では他GPUへ自動変更しない。物理indexは列から読む。VRAMは整数MiBで保持し、表示用GiBの丸めは後の互換JSON層で行う。自動選択時の順位は既存の対応有無、非experimental、丸めたVRAM GiB、CCの順、同順位は先頭。異常CSV（非有限数・負値）は除外する。AMD/Intel・driver/CPU/RAM検査、実際のnvidia-smi起動・タイムアウト・JSON契約は後続であり、今回の関数だけでランチャーを置換しない。
+
+## 2026-12-12 実装記録
+
+- Rust制御コア `app/helper-native/control/src/state.rs` とGPU検出・選択 `src/gpu.rs` を追加。外部crate依存なし。先に `tests/state.rs` 4件、`tests/gpu.rs` 4件を追加。既存frameテスト2件と合わせ10件のRustテストを用意した。
+- 確認コマンド: `cargo test --manifest-path app/helper-native/control/Cargo.toml`、`cargo fmt --manifest-path app/helper-native/control/Cargo.toml -- --check`。実行環境でcargo/rustcが見つからないためビルド・実行は未確認（静的確認のみ）。fmtも未確認。Windows/Linux実機未検証。
+- 今回はライブラリの移植のみ。既存Pythonの起動経路・パッケージング・engine gitlinkは未変更。旧コードの削除は互換テストと接続の確認後。状態履歴の上限到達時は新規操作を拒否するため、サービス本番化前に安全な履歴の永続化/廃棄方針を実装する。GPU検出の整数MiBはnvidia-smiの通常出力を想定し、既存のfloat入力と異なるため互換fixtureを拡充する。
