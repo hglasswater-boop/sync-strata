@@ -80,3 +80,14 @@ Windows実プロセス試験はRustテストバイナリ自身をワーカーと
 - Rust側はWindows/Linuxの読み取り専用mmapを使用する。公開は一時ファイルへの完全な書込み後、同じディレクトリでhard linkにより既存結果を上書きせず行う。Windows NTFS/Linuxのhard link対応ファイルシステムを前提とする。公開失敗はCPUへ戻す。ファイルの再利用はしない。最大64タスク/64MiB合計を超える構成は拒否。タイムアウト・取消・異なる世代・重複結果は採用しない。実際のGPU演算と結果コミットの原子性は後続。mmapを使うのは読取りであり、書込みは通常のファイルI/Oとする。
 - C++側の試験workerは同じフレームを読み、payloadを反転して結果を公開する（expert演算ではない）。CIでRustの親からC++実行ファイルへ往復する。Linux/WindowsのRust試験ではRust子プロセスでも往復する。本番の低遅延リング・通知機構は別途必要。
 - Rust試験CLIは既存probeを使い `sync-native gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH` を提供する。出力は選択GPUのindex, UUID, engine, memory MiBのタブ区切り。既存 `sync env --json` の互換実装ではないため切り替えない。
+
+### mmap IPC・試験CLIの実装記録
+
+- `src/ipc.rs` とC++試験ピア `protocol/ipc_fixture.cpp` を追加。マッピングの安全条件を公開APIのunsafe契約として明示し、信頼済みの専用ディレクトリ・公開後不変のファイルに限定。終了確認後の削除を冪等化し、削除済みパスの再利用を破壊しない。
+- `src/bin/sync-native.rs` は固定引数でnvidia-smiを実行する試験CLI。Linuxでは偽nvidia-smiによる自動・明示選択を確認。既存CLIの置換は未実施。
+- CI [48929842374](https://github.com/hglasswater-boop/sync-strata/actions/runs/48929842374)（head `11fd11390a2cab51fd318681593053c345ed2392`）: Linux Rust 24件、Windows Rust 26件、Linux C++17成功。Rust別プロセス往復（両OS）、Rust/C++別プロセス往復（Linux）、旧世代・期限・重複・ディレクトリの所有権を試験。child_entryは起動用fixtureで件数に含む。実GPU・性能・リングバッファ・本番統合は未試験。CIは重複実行を避けるためpull_requestに一本化した。
+- 現段階のIPCはファイル-backedであり、タスク総数を制限する安全性検証用。高頻度のexpert dispatchにそのまま使わない。
+
+### 移植単位: コンテキスト選択
+
+`app/launcher/sync_ctx.py` の parse_context、parse_kv、kv_gib、room_gib、fit、resolve、dsh_numbers の純粋な選択規則をRustへ移植する。設定I/O、YAMLパッチ、実行中のログ監視、CLIのJSON互換は後続。既存の32K/64K/128K/256K、k8v4/k8/k4のエンジン名と別名、VRAM未知時の既定値、選択優先順位、丸め済みKV見積り・要約閾値を保持。入力は文書化されたASCII数値/別名を中心に受け付ける。負のVRAM・非有限数はRust側で明示的に拒否（旧実装と異なる異常値の扱い）。旧Pythonの関数で期待値を採取し、Rustのテストに固定する。現在の見積りは実測による仮の目安であり、移植によってVRAM容量や性能が改善することを意味しない。
