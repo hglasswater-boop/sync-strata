@@ -3,6 +3,8 @@ pub mod state;
 pub mod gpu;
 pub mod probe;
 pub mod manager;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod ipc;
 #[cfg(windows)]
 pub mod windows_job;
 pub const HEADER_SIZE: usize = 24;
