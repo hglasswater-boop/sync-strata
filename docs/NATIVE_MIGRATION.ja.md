@@ -51,3 +51,11 @@ sync_env.py の _nvidia のCSV形式、ENGINE_BY_CC、_pick_nvidia、明示UUID�
 - GPU空き容量は物理UUIDを指定し、UUIDと整数MiBの1行のみを受理する。N/A・重複・別UUID・失敗はNone相当。GPU全体の空き容量であり外部利用の終了証明ではない。
 - Rust管理層はWorker traitに未起動インスタンスを渡し、起動前に参照を保持する。生存確認はRunning/Exited/Unknownの区別を行い、UnknownではREADYを維持しない。GPU UUIDを正規形式で検査し、メインと同じUUIDなら拒否（大文字小文字を区別しない）。startは準備完了を検証してから成功、stopは終了要求のみ、終了確認は別途行う。失効タスクを呼び出し側に返し、停止失敗時にはleaseを発行しない。管理層は単一所有で同期型の試作。本番Windows Job Object/IPC・非同期API・実CUDAは後続。
 - CIはRustテストのビルド確認を目的として、変更対象を絞った短時間のLinux/Windowsジョブを追加できる場合に限る。実行結果を取得できない場合は成功扱いしない。
+
+### GPU観測・管理層の実装記録
+
+- `src/probe.rs`: 絶対パスのnvidia-smi起動、固定引数、出力上限、タイムアウト、UUID照合、空きMiB観測、ドライバー版比較を追加。
+- `src/manager.rs`: Worker traitを用いた起動・停止、世代失効、旧ワーカー保持、異常終了、同一GPU拒否、冪等leaseを追加。まだ実Windows Job Objectアダプターはない。
+- `tests/probe.rs` 2件と `tests/manager.rs` 4件を先行追加（計16件のRustテスト）。実nvidia-smiの起動・タイムアウトは未試験。
+- `.github/workflows/native-helper.yml` を追加。Linux/WindowsのRustテストとLinux C++17テストを、対象パス変更時のみ実行する。各ジョブのtimeoutは5分。ローカルcargo/rustc未検出、GitHub Actions run一覧も確認時点で0件。したがって今回のコンパイル・試験結果は未確認。
+- Issues無効、engineフォーク未作成。既存Python起動経路は変更していない。実際のプロセス隔離・共有メモリ・HTTP・推論統合を次の移植単位とする。
