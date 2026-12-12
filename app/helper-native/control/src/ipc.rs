@@ -98,21 +98,29 @@ fn read(dir: &Path, generation: u64, task: u64, suffix: &str, limit: usize) -> i
     Ok(frame.payload.to_vec())
 }
 
-pub fn read_request(dir: &Path, generation: u64, task: u64, limit: usize) -> io::Result<Vec<u8>> {
+/// # Safety
+/// The caller must ensure the private mailbox's published files cannot be
+/// modified or truncated while mapped, and that the directory remains owned.
+pub unsafe fn read_request(dir: &Path, generation: u64, task: u64, limit: usize) -> io::Result<Vec<u8>> {
     read(dir, generation, task, "request", limit)
 }
 
-pub fn write_result(dir: &Path, generation: u64, task: u64, payload: &[u8], limit: usize) -> io::Result<()> {
-    read_request(dir, generation, task, limit)?;
+/// # Safety
+/// Same immutable-file and private-directory contract as read_request.
+pub unsafe fn write_result(dir: &Path, generation: u64, task: u64, payload: &[u8], limit: usize) -> io::Result<()> {
+    unsafe { read_request(dir, generation, task, limit)?; }
     publish(dir, generation, task, "result", payload, limit)
 }
 
 pub struct Mailbox {
     directory: PathBuf, generation: u64, max_tasks: usize, limit: usize,
-    seen: BTreeSet<u64>, pending: BTreeMap<Task, Instant>, closed: bool,
+    seen: BTreeSet<u64>, pending: BTreeMap<Task, Instant>, closed: bool, removed: bool,
 }
 impl Mailbox {
-    pub fn create(directory: PathBuf, generation: u64, max_tasks: usize, limit: usize) -> io::Result<Self> {
+    /// # Safety
+    /// The caller must keep this directory exclusively owned through close and
+    /// ensure that no peer mutates or truncates published files while mapped.
+    pub unsafe fn create(directory: PathBuf, generation: u64, max_tasks: usize, limit: usize) -> io::Result<Self> {
         if !directory.is_absolute() || generation == 0 || max_tasks == 0 || max_tasks > 64
             || limit > MAX_PAYLOAD || 2 * max_tasks as u64 * (HEADER_SIZE + limit) as u64 > MAX_PAYLOAD as u64 {
             return Err(invalid("invalid mailbox configuration"));
@@ -124,7 +132,7 @@ impl Mailbox {
             builder.mode(0o700);
         }
         builder.create(&directory)?;
-        Ok(Self { directory, generation, max_tasks, limit, seen: BTreeSet::new(), pending: BTreeMap::new(), closed: false })
+        Ok(Self { directory, generation, max_tasks, limit, seen: BTreeSet::new(), pending: BTreeMap::new(), closed: false, removed: false })
     }
     pub fn directory(&self) -> &Path { &self.directory }
 
@@ -157,12 +165,16 @@ impl Mailbox {
     }
     pub fn close(&mut self, worker_exited: bool) -> io::Result<()> {
         if !worker_exited { return Err(invalid("worker exit unverified")); }
+        if self.removed { return Ok(()); }
         self.closed = true;
         self.pending.clear();
         match fs::remove_dir_all(&self.directory) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => result,
+            Ok(()) => {},
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e),
         }
+        self.removed = true;
+        Ok(())
     }
 }
 // No implicit deletion on Drop: worker exit must be confirmed by the caller.
