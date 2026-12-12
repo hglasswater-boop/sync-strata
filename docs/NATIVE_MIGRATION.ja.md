@@ -1,0 +1,36 @@
+# Sync-Strata 全体ネイティブ移植
+
+状態: 未完了。2026-12-12。DETACHABLE_HELPER_GPU.ja.md の言語・移植範囲に関する旧記述に優先する。
+
+## ゴール
+
+Pythonの実行時依存をなくす。既存のC++/CUDA推論エンジンとRust/Tauri UIを維持し、制御・CLI・HTTPサーバー・OS統合・インストーラー・更新・モデル管理はRustへ、テンソル演算/量子化/推論ホットパスはC++へ移植する。既存Web UIはそのまま利用する。開発・配布ツールと現役テストも対象。過去の実験結果に含まれるPythonソースは再現性のため履歴資料として保持するが、本番やビルドに依存させない。実験ツールが現役かは分類時に確認する。
+
+## 棚卸し
+
+移植開始時点のアプリブランチとengine gitlink 824dc0a7811456465bb9864c676381c2d7c72b5f の再帰Gitツリーから集計（拡張子 .py、テスト・過去の実験含む）。
+
+| 対象 | Pythonファイル | 合計bytes |
+| --- | ---: | ---: |
+| アプリ | 41 | 651739 |
+| エンジン | 847 | 11244670 |
+
+エンジンは serve 110、strata_cli 37、strata_control 63、tools 254、tests 162、bench 168、その他53。ファイル数は現役機能数を意味しない。engineフォークへの書き込み権限がないため現状は参照のみ。Issuesも無効のためこの文書とPR #1で追跡する。
+
+## 実装順序
+
+- [ ] Rust制御コア: generation/task ID、受付、期限、結果一回採用、lease、異常終了、履歴上限。
+- [ ] Rust OS/GPU層: UUID、プロセス/Job Object、VRAM観測、RAM、CPU、ポート、共有メモリ。C++とのIPC。
+- [ ] RustアプリCLI: sync_env, sync_ctx, sync_mem, sync_i18n, sync_home, sync_launch, sync_remote, sync_update, sync.py, dsh_host, lintune, wintune, ramsqueeze, oscompat, model_dl。実際の入口と設定形式を確認する。
+- [ ] エンジンフォーク: serve/server.py と serve各モジュール、strata_cli、strata_control、setup/ハーネス、既存C++エンジンとの通信。HTTP/SSE/認証・ツール呼出し・会話・MTP互換を維持。
+- [ ] C++/CUDA補助GPUのexpert worker/dispatch/CPU fallback。Rust制御との統合。
+- [ ] Rustインストーラー・更新・配布・モデル取得、現役pack/量子化ツールのC++/Rust移植、開発ツールとテストの置換。
+- [ ] Windows/Linuxのクリーン環境でPythonなしにインストール、起動、推論、更新、削除を試験。Mac/AMD/Intel等は既存対応範囲を確認し回帰させない。Python実行経路・同梱物・起動設定を削除。
+
+## 移植ルール
+
+旧実装と同じ入力・出力・副作用をfixtureに固定し、Rust/C++側のテストを先に作る。互換性確認前に既存経路を切り替えない。新規制御ライブラリは app/helper-native/control を使い、同一機能の恒久的な二重実装はしない。Rustの最低バージョンは既存Tauri側に合わせ1.77を当面の基準とする。追加依存は必要な範囲に限定する。ネットワーク/認証・配布検証・モデル形式の意味を変更しない。
+
+### 最初の移植単位
+
+状態コアのRust移植。generationとtask IDは非ゼロ、オーバーフロー時は失敗。操作IDとlease IDはプロセス内単調採番（本番APIの外部IDには別途安全なopaque IDが必要）。履歴は上限到達時に新規受付を拒否し、既存の冪等要求は応答する。再起動を跨ぐ永続化・API認証・VRAM予約・結果コミットの同期は統合時に実装。Rustライブラリでは &mut self による単一所有を採用し、複数スレッドの共有時は呼び出し側のMutexで囲む。
