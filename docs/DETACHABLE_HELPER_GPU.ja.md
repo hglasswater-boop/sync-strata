@@ -236,3 +236,5 @@ Windows実機・親の異常終了試験は未実施。CREATE_SUSPENDEDとJob割
 - 言語境界ではC++のstructメモリ表現を直接共有しない。SHP1の24-byteヘッダー（4-byte magic, 8-byte generation, 8-byte task ID, 4-byte payload length）をlittle endianで明示的にencode/decodeする。IDは非ゼロ、payloadは設定上限以下、フレーム長は厳密一致。Rust/C++共通の固定バイト列をテストする。
 - Rust側でまず状態管理・期限・leaseを移植し、Windows Job Objectと共有メモリのライフサイクルを次に移植する。C++側は同じIPC契約からexpertのメタデータ・形式検証を追加する。Python試作は移植後に削除し、二重の本番コードを残さない。
 - Rust側にCUDAを直接持たせず、補助プロセスのC++/CUDAに閉じ込める。依存を増やさず、IPCの本番仕様は安全性・実測性能を確認して確定する。
+
+検証: C++17のフレーム単体テストをGCC 14.2でコンパイル（-Wall -Wextra -Werror -pedantic、ASan/UBSan有効）し成功。Rustのフレーム実装とテストも追加したが、検証環境にrustc/cargoがないため未実行。Rust/C++間の実通信・制御移植・CUDA統合は未完了。
