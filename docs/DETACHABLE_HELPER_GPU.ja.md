@@ -2,7 +2,7 @@
 
 状態: 段階的実装中。GPU検証は未実施。2026-12-12。
 
-**言語方針（2026-12-12更新・以下の旧プロトタイプ記述に優先）:** 新規の着脱制御・lease・プロセス管理はRust、expert計算・メイン側のdispatch・GPUワーカーはC++/CUDA。Pythonの新規制御実装は移行用の参照に限定し、本番機能には組み込まない。既存アプリのPythonランチャーやAPIの全面書き換えは今回の対象外。
+**言語方針（2026-12-12更新・以下の旧プロトタイプ記述に優先）:** 新規の着脱制御・lease・プロセス管理はRust、expert計算・メイン側のdispatch・GPUワーカーはC++/CUDA。Pythonの新規制御実装は移行用の参照に限定し、本番機能には組み込まない。既存ランチャー・APIを含む全体のRust/C++移植を行う。詳細・完了条件は NATIVE_MIGRATION.ja.md を優先する。
 
 ## 目的
 
@@ -238,3 +238,7 @@ Windows実機・親の異常終了試験は未実施。CREATE_SUSPENDEDとJob割
 - Rust側にCUDAを直接持たせず、補助プロセスのC++/CUDAに閉じ込める。依存を増やさず、IPCの本番仕様は安全性・実測性能を確認して確定する。
 
 検証: C++17のフレーム単体テストをGCC 14.2でコンパイル（-Wall -Wextra -Werror -pedantic、ASan/UBSan有効）し成功。Rustのフレーム実装とテストも追加したが、検証環境にrustc/cargoがないため未実行。Rust/C++間の実通信・制御移植・CUDA統合は未完了。
+
+## 全体ネイティブ移植への拡張
+
+従来の「既存Pythonランチャー/APIは対象外」という制限を撤回する。全体計画は [NATIVE_MIGRATION.ja.md](NATIVE_MIGRATION.ja.md) に集約する。Python試作と既存Python実行経路は同等機能の確認後に廃止する。現時点では既存経路を削除しない。
