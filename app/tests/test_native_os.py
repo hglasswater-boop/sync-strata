@@ -293,5 +293,40 @@ class NativeTerminateTest(unittest.TestCase):
                 child.wait(timeout=10)
 
 
+class NativeRestrictTest(unittest.TestCase):
+    def test_protocol(self):
+        exe = str(Path.cwd() / ("sync-native" + oscompat.EXE))
+        with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), patch.object(oscompat, "_legacy_restrict") as old:
+            for payload in ("1", "0", "1\nextra"):
+                with patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "restrict-v1\n" + payload + "\n")) as run:
+                    if payload == "1":
+                        self.assertIsNone(oscompat.restrict("a b"))
+                    else:
+                        with self.assertRaises(OSError):
+                            oscompat.restrict("a b")
+                    self.assertEqual(run.call_args.args[0], [exe, "restrict-v1", "a b"])
+            old.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("SYNC_NATIVE_TEST") == "1" and not oscompat.IS_WIN, "requires Unix Rust binary")
+    def test_actual_permissions(self):
+        import tempfile
+        import stat
+        exe = Path(__file__).resolve().parents[1] / "helper-native/control/target/debug" / "sync-native"
+        with tempfile.TemporaryDirectory() as tmp:
+            for directory in (False, True):
+                p = Path(tmp) / ("dir" if directory else "file")
+                if directory:
+                    p.mkdir()
+                else:
+                    p.touch()
+                p.chmod(0o777)
+                oscompat._legacy_restrict(p)
+                expected = stat.S_IMODE(p.stat().st_mode)
+                p.chmod(0o777)
+                with patch.dict(os.environ, {"SYNC_NATIVE_EXE": str(exe)}):
+                    oscompat.restrict(p)
+                self.assertEqual(stat.S_IMODE(p.stat().st_mode), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

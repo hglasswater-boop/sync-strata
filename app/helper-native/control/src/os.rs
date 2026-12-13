@@ -411,3 +411,38 @@ pub fn terminate_checked(pid: u32, expected: u64) -> bool {
     #[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64", any(target_arch = "x86_64", target_arch = "aarch64")))))]
     { let _ = expected; false }
 }
+
+
+#[cfg(unix)]
+pub fn restrict(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if path.is_dir() { 0o700 } else { 0o600 };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).is_ok()
+}
+
+#[cfg(windows)]
+fn acl_grant(user: &str, directory: bool) -> String {
+    format!("{user}:{}", if directory { "(OI)(CI)F" } else { "F" })
+}
+
+#[cfg(windows)]
+pub fn restrict(path: &Path) -> bool {
+    use std::os::windows::process::CommandExt;
+    let Ok(user) = std::env::var("USERNAME") else { return false; };
+    if user.is_empty() { return false; }
+    std::process::Command::new("icacls")
+        .arg(path).args(["/inheritance:r", "/grant:r"])
+        .arg(acl_grant(&user, path.is_dir()))
+        .creation_flags(0x08000000)
+        .output().map(|out| out.status.success()).unwrap_or(false)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn restrict(_path: &Path) -> bool { false }
+
+#[cfg(all(test, windows))]
+#[test]
+fn reference_acl_grant() {
+    assert_eq!(acl_grant("user", true), "user:(OI)(CI)F");
+    assert_eq!(acl_grant("user", false), "user:F");
+}

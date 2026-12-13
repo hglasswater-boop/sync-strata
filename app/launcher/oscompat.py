@@ -323,6 +323,14 @@ def _legacy_cpu_flags():
 
 def restrict(p):
     """このファイル（やフォルダー）を今の利用者だけが読めるようにする"""
+    if os.environ.get("SYNC_NATIVE_EXE"):
+        if _native_lines("restrict-v1", os.fspath(p), timeout=30) != ["1"]:
+            raise OSError("native permission restriction failed")
+        return
+    _legacy_restrict(p)
+
+
+def _legacy_restrict(p):
     if IS_WIN:
         user = os.environ.get("USERNAME")
         if user:

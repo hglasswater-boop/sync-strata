@@ -174,3 +174,11 @@ proc-pairs-v1 は引数なし、ヘッダーに続き各行にPID、TAB、親PID
 Issues無効のためPR #1で追跡。sync_home.py の stop/stop_tree から記録済み生成時刻を渡し、OS.terminate(pid, expected_created) を使用する。Rust側の terminate_checked はPID 0、PID 1、呼出プロセス自身を拒否する。Windowsは対象プロセスハンドルにQUERY_LIMITED_INFORMATION/SYNCHRONIZE/TERMINATE権限を要求し、同じハンドルで生成時刻・稼働を照合後、TerminateProcess(1) と最大4秒の終了確認を実行する。既存の生成時刻取得とハンドル処理を共通化する。Linux x86_64/aarch64 (64bit) はpidfd_open(434)で対象を固定し、生成時刻を照合後、pidfd_send_signal(424)でSIGTERM、最大3秒のpoll後に必要ならSIGKILL、最大1秒のpollで終了を確認する。pidfd非対応カーネル・アーキテクチャ・権限不足・照合不一致・観測不能はfalse。PID番号によるkillへの戻りは禁止。Linuxの生成時刻は旧来のtick精度であり、取得前の同一tickでのPID再利用まで完全識別するものではない。対象固定後に別PIDインスタンスへ信号を送らない。生存確認・終了確認を区別し、期限内に終了確認できない場合はfalse。
 
 proc-terminate-v1 PID CREATED はヘッダーと0/1の1行、引数不正は非ゼロ終了。既存のSYNC_NATIVE_EXE明示時は保存済み時刻必須、応答不正・タイムアウト・旧バイナリ・未対応もfalseを返し、破壊的操作を再試行しない。未指定時のみ旧Python経路を維持し、記録済み時刻を再照合する（旧経路のPID再利用競合は完全には解消されない）。既存 stop の記録消去挙動は本単位で変更しない。実子のみを使う互換テストで誤時刻拒否、正常終了、終了済み拒否とプロトコル異常時のfail-closedを確認する。実機・配布・旧経路廃止・Job単位のワーカー終了は別途検証。
+
+### 終了処理接続の検証記録
+
+コミット `90926164defc46275d3e32919e2657888632b352` の CI [49120748513](https://github.com/hglasswater-boop/sync-strata/actions/runs/49120748513) は completed / success。実機・配布切替は未検証。
+
+### 移植単位: ファイルアクセス権設定
+
+Issues無効のためPR #1で追跡。restrict-v1 PATH は既存restrictの操作をRustへ移す。Unixでは既存のディレクトリ0700、その他0600を維持し、シンボリックリンクの扱いも従来通り対象を追う。Windowsでは既存のUSERNAMEとicacls引数を維持し、shellを介さず実行、終了コードを確認する。既存の明示ACLを全て除去する仕様ではない。USERNAME欠落・操作失敗は0、成功は1。明示されたネイティブ経路では異常時も再実行せずOSErrorを通知する（従来の失敗黙殺からの意図的変更）。未指定時は旧経路を維持。パスはOS文字列で渡す。Unixの実ファイル・ディレクトリの権限比較、Windowsの引数生成、異常応答をテストする。Windows ACL実機検証とブラウザー起動は後続。
