@@ -241,7 +241,7 @@ pub fn proc_created(pid: u32) -> Option<u64> {
 }
 
 #[cfg(windows)]
-pub fn proc_created(pid: u32) -> Option<u64> {
+mod process_win {
     use std::ffi::c_void;
     #[repr(C)]
     #[derive(Default)]
@@ -256,22 +256,37 @@ pub fn proc_created(pid: u32) -> Option<u64> {
         fn GetProcessTimes(handle: *mut c_void, created: *mut FileTime, exited: *mut FileTime,
             kernel: *mut FileTime, user: *mut FileTime) -> i32;
         fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        fn TerminateProcess(handle: *mut c_void, code: u32) -> i32;
     }
     struct Handle(*mut c_void);
     impl Drop for Handle {
         fn drop(&mut self) { unsafe { CloseHandle(self.0); } }
     }
-    if pid == 0 { return None; }
-    let raw = unsafe { OpenProcess(0x00101000, 0, pid) };
-    if raw.is_null() { return None; }
-    let handle = Handle(raw);
-    let (mut created, mut exited, mut kernel, mut user) = (
-        FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
-    if unsafe { GetProcessTimes(handle.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0 { return None; }
-    // Exit FILETIME is undefined while running; use the process handle instead.
-    if unsafe { WaitForSingleObject(handle.0, 0) } != 258 { return None; }
-    Some(created.value())
+    impl Handle {
+        fn open(pid: u32, terminate: bool) -> Option<Self> {
+            if pid == 0 { return None; }
+            let access = 0x00101000 | u32::from(terminate);
+            let raw = unsafe { OpenProcess(access, 0, pid) };
+            if raw.is_null() { None } else { Some(Self(raw)) }
+        }
+        fn created(&self) -> Option<u64> {
+            let (mut created, mut exited, mut kernel, mut user) = (
+                FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
+            if unsafe { GetProcessTimes(self.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0 { return None; }
+            if unsafe { WaitForSingleObject(self.0, 0) } != 258 { return None; }
+            Some(created.value())
+        }
+    }
+    pub fn proc_created(pid: u32) -> Option<u64> { Handle::open(pid, false)?.created() }
+    pub(super) fn terminate_checked(pid: u32, expected: u64) -> bool {
+        let Some(handle) = Handle::open(pid, true) else { return false; };
+        if handle.created() != Some(expected) { return false; }
+        if unsafe { TerminateProcess(handle.0, 1) } == 0 { return false; }
+        unsafe { WaitForSingleObject(handle.0, 4000) == 0 }
+    }
 }
+#[cfg(windows)]
+pub use process_win::proc_created;
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn proc_created(_pid: u32) -> Option<u64> { None }
@@ -341,3 +356,58 @@ pub fn proc_pairs() -> Option<Vec<(u32, u32)>> {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn proc_pairs() -> Option<Vec<(u32, u32)>> { None }
+
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64", any(target_arch = "x86_64", target_arch = "aarch64")))]
+mod process_linux {
+    use std::ffi::{c_int, c_long, c_ulong, c_void};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    const PIDFD_OPEN: c_long = 434;
+    const PIDFD_SEND_SIGNAL: c_long = 424;
+    #[repr(C)]
+    struct PollFd { fd: c_int, events: i16, revents: i16 }
+    extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+        fn poll(fds: *mut PollFd, count: c_ulong, timeout: c_int) -> c_int;
+    }
+    fn send(fd: &OwnedFd, signal: c_int) -> bool {
+        unsafe { syscall(PIDFD_SEND_SIGNAL, fd.as_raw_fd(), signal, std::ptr::null::<c_void>(), 0u32) == 0 }
+    }
+    fn exited(fd: &OwnedFd, timeout: c_int) -> Option<bool> {
+        let mut item = PollFd { fd: fd.as_raw_fd(), events: 1, revents: 0 };
+        match unsafe { poll(&mut item, 1, timeout) } {
+            0 => Some(false),
+            1 if item.revents & (1 | 16) != 0 => Some(true),
+            _ => None,
+        }
+    }
+    pub(super) fn terminate_checked(pid: u32, expected: u64) -> bool {
+        let raw = unsafe { syscall(PIDFD_OPEN, pid as c_int, 0u32) };
+        if raw < 0 { return false; }
+        // The returned descriptor refers to the original process, not a recycled PID.
+        let fd = unsafe { OwnedFd::from_raw_fd(raw as c_int) };
+        if super::proc_created(pid) != Some(expected) || exited(&fd, 0) != Some(false) {
+            return false;
+        }
+        if !send(&fd, 15) { return false; }
+        match exited(&fd, 3000) {
+            Some(true) => true,
+            Some(false) => {
+                if !send(&fd, 9) { return exited(&fd, 0) == Some(true); }
+                exited(&fd, 1000) == Some(true)
+            }
+            None => false,
+        }
+    }
+}
+
+/// Terminate only the observed process instance, never retry by numeric PID.
+pub fn terminate_checked(pid: u32, expected: u64) -> bool {
+    if pid <= 1 || pid == std::process::id() || pid > i32::MAX as u32 { return false; }
+    #[cfg(windows)]
+    { process_win::terminate_checked(pid, expected) }
+    #[cfg(all(target_os = "linux", target_pointer_width = "64", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    { process_linux::terminate_checked(pid, expected) }
+    #[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64", any(target_arch = "x86_64", target_arch = "aarch64")))))]
+    { let _ = expected; false }
+}

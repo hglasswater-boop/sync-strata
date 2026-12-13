@@ -66,7 +66,18 @@ def _legacy_proc_created(pid):
     return int(rest[19])              # starttime（起動からの clock tick）
 
 
-def terminate(pid):
+def terminate(pid, expected_created=None):
+    if os.environ.get("SYNC_NATIVE_EXE"):
+        if (type(pid) is not int or not 1 < pid <= 0x7fffffff or pid == os.getpid()
+                or type(expected_created) is not int or not 0 <= expected_created <= 0xffffffffffffffff):
+            return False
+        return _native_lines("proc-terminate-v1", str(pid), str(expected_created), timeout=6) == ["1"]
+    if expected_created is not None and _legacy_proc_created(pid) != expected_created:
+        return False
+    return _legacy_terminate(pid)
+
+
+def _legacy_terminate(pid):
     if IS_WIN:
         k32 = ctypes.windll.kernel32
         h = k32.OpenProcess(0x0001 | 0x1000, False, pid)

@@ -22,6 +22,16 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     match command.as_deref().and_then(|s| s.to_str()) {
+        Some("proc-terminate-v1") => {
+            let pid = args.next().and_then(|arg| arg.to_str().and_then(|s| s.parse::<u32>().ok()))
+                .ok_or("invalid PID")?;
+            let created = args.next().and_then(|arg| arg.to_str().and_then(|s| s.parse::<u64>().ok()))
+                .ok_or("invalid creation time")?;
+            if args.next().is_some() { return Err("extra proc-terminate-v1 argument".into()); }
+            let ok = sync_helper_control::os::terminate_checked(pid, created);
+            println!("proc-terminate-v1\n{}", u8::from(ok));
+            return Ok(());
+        }
         Some("proc-pairs-v1") => {
             if args.next().is_some() { return Err("proc-pairs-v1 takes no arguments".into()); }
             let pairs = sync_helper_control::os::proc_pairs().ok_or("process observation unavailable")?;
@@ -79,7 +89,7 @@ fn run() -> Result<(), String> {
         _ => {}
     }
     if command.as_deref().and_then(|s| s.to_str()) != Some("gpu") {
-        return Err("usage: sync-native proc-pairs-v1 | proc-created-v1 PID | ports-v1 | memory-v1 | cpu-v1 | installed-memory-v1 | home-v1 USER_HOME | models-v1 USER_HOME SYNC_HOME | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
+        return Err("usage: sync-native proc-terminate-v1 PID CREATED | proc-pairs-v1 | proc-created-v1 PID | ports-v1 | memory-v1 | cpu-v1 | installed-memory-v1 | home-v1 USER_HOME | models-v1 USER_HOME SYNC_HOME | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
     }
     let mut exe = None;
     let mut primary = None;
