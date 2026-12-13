@@ -4,8 +4,16 @@ use sync_helper_control::{gpu::{select_nvidia, Engine}, probe::{inventory, valid
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
-    if args.next().as_deref().and_then(|s| s.to_str()) != Some("gpu") {
-        return Err("usage: sync-native gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
+    let command = args.next();
+    if command.as_deref().and_then(|s| s.to_str()) == Some("ports-v1") {
+        if args.next().is_some() { return Err("ports-v1 takes no arguments".into()); }
+        let ports = sync_helper_control::os::listen_ports().ok_or("TCP observation unavailable")?;
+        println!("ports-v1");
+        for port in ports { println!("{port}"); }
+        return Ok(());
+    }
+    if command.as_deref().and_then(|s| s.to_str()) != Some("gpu") {
+        return Err("usage: sync-native ports-v1 | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
     }
     let mut exe = None;
     let mut primary = None;

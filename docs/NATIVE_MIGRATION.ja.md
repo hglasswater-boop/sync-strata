@@ -116,3 +116,11 @@ PR #1で追跡（Issues無効）。oscompat.py の listen_ports を Rust os モ�
 ### 移植単位: 搭載RAMの取得
 
 Issues無効のためPR #1で追跡。oscompat.py の installed_mem_gib をRust osモジュールに移す。SYNC_RAM_INSTALLED_GIB が有効な正の有限数なら優先し、空・不正・非有限・非正値はOS観測に戻す（旧実装は非有限・非正値も受理した）。Windowsは GetPhysicallyInstalledSystemMemory のKiB値を優先し、失敗時は SystemRoot 配下のWindows PowerShellを絶対パスで直接起動して Win32_PhysicalMemory の容量合計を取得する。既存の上限付きコマンド実行を共有し、30秒・1MiB上限、失敗は不明。Linuxは sysfs の block_size_bytes と memory+ASCII数字のエントリを使い、online が読めて 1 以外なら除外、読めなければ旧実装同様に数える。空集合・ゼロ・オーバーフロー・観測不能はNone。OS値はGiB小数1桁に最近接偶数丸め。UMA等で減る可視RAMとは区別し、観測不能時の可視RAMへのフォールバックは呼出側の責務。参照値・sysfs fixture・異常入力を先にテストに固定する。既存Python経路は接続・互換検証まで保持。
+
+### 搭載RAM取得の検証記録
+
+コミット `a52b7020aa7922b203588ecc383b5e9c1c0c4718` の CI [48973750195](https://github.com/hglasswater-boop/sync-strata/actions/runs/48973750195) は completed / success。利用者実機とランチャーへの接続は未検証。
+
+### 移植単位: 既存ランチャーのTCP観測をRustに接続
+
+Issues無効のためPR #1で追跡。既存の oscompat.listen_ports() を入口として維持する。移行期間は利用者が信頼するビルド済みsync-native実行ファイルの絶対パスを SYNC_NATIVE_EXE で明示した場合のみRustへ委譲する。PATHから探索しない。固定サブコマンド ports-v1、stdoutは先頭行 ports-v1 に続く10進ポート番号（各行1個、0〜65535）、空集合なら先頭行のみ。未知の観測は非ゼロ終了。引数追加は拒否する。ランチャーではshellなし・5秒timeout・Windows窓なし、終了コードと形式を厳格に検証し、正常な空集合はそのまま返す。未指定・相対パス・起動/応答失敗・不正形式は従来Python観測へ戻す。明示パスはローカル管理者が信頼したバイナリのみ指定すること。旧経路の削除と配布時の既定切替は後続。実行ごとの観測でありポートの予約ではない。CIでは既存Linux/Windowsジョブで実RustバイナリとPython入口をループバックTCP listenerで照合し、失敗時の互換フォールバックも試験する。

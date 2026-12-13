@@ -112,6 +112,29 @@ def proc_pairs():
 # ---------------------------------------------------------------- 待ち受け・RAM・CPU
 def listen_ports():
     """待ち受けている TCP の番号の集まり（つなぎに行かずに OS に聞く）．読めなければ None"""
+    exe = os.environ.get("SYNC_NATIVE_EXE")
+    if exe and os.path.isabs(exe):
+        try:
+            result = subprocess.run([exe, "ports-v1"], capture_output=True,
+                                    encoding="ascii", timeout=5, creationflags=0x08000000 if IS_WIN else 0)
+            lines = result.stdout.splitlines()
+            if result.returncode == 0 and lines and lines[0] == "ports-v1":
+                ports = set()
+                for line in lines[1:]:
+                    if not (1 <= len(line) <= 5 and line.isascii() and line.isdigit()):
+                        break
+                    port = int(line)
+                    if port > 65535:
+                        break
+                    ports.add(port)
+                else:
+                    return ports
+        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+            pass
+    return _legacy_listen_ports()
+
+
+def _legacy_listen_ports():
     out = set()
     if IS_WIN:
         try:
