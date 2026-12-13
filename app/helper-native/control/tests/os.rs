@@ -135,3 +135,22 @@ fn actual_process_identity() {
     assert_eq!(proc_created(pid), Some(created));
     assert_eq!(proc_created(0), None);
 }
+
+
+#[test]
+fn reference_process_parent() {
+    use sync_helper_control::os::parse_proc_parent;
+    assert_eq!(parse_proc_parent(b"123 (worker ) name) S 42 1"), Some(42));
+    assert_eq!(parse_proc_parent(b"123 (\xff) Z 0 1"), Some(0));
+    assert_eq!(parse_proc_parent(b"123 (worker) X 7"), Some(7));
+    assert_eq!(parse_proc_parent(b"123 (worker) S"), None);
+    assert_eq!(parse_proc_parent(b"123 (worker) S -1"), None);
+    assert_eq!(parse_proc_parent(b"123 (worker) S 4294967296"), None);
+    assert_eq!(parse_proc_parent(b"invalid"), None);
+}
+
+#[test]
+fn actual_process_list() {
+    let pairs = sync_helper_control::os::proc_pairs().expect("process observation");
+    assert!(pairs.iter().any(|&(pid, _)| pid == std::process::id()));
+}

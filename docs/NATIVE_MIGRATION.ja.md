@@ -154,3 +154,13 @@ Issues無効のためPR #1で追跡。oscompat.proc_created(pid) の読み取り
 proc-created-v1 PID はヘッダーとu64十進値1行、または unknown 1行。引数不正は非ゼロ終了。既存の SYNC_NATIVE_EXE 明示経路を使い、正常なunknownはNone、起動/形式異常は旧Pythonへ戻す。Pythonの通常の正のu32整数PIDのみ委譲し、その他の入力は従来経路を維持する。参照stat fixture、実子プロセスの生成時刻の一致と終了後の観測、異常応答のテストを追加する。プロセス一覧・終了処理のRust移植、安全な終了ハンドル保持は別単位とし、今回は終了操作を追加しない。
 
 エンジンの権限再確認: 上流 hiruhiru2005/sync-strata-engine は公開・allow_forking=true・push=false、所有者側 hglasswater-boop/sync-strata-engine の取得は404。接続にはfork作成操作がないため、ユーザーがGitHubでフォークを作成しアクセスを許可する必要がある。アプリ側の作業は独立して継続する。
+
+### プロセス生成時刻接続の検証記録
+
+コミット `1dbbb417447e97e125317bf32b9184b49d892368` の CI [49082666837](https://github.com/hglasswater-boop/sync-strata/actions/runs/49082666837) は completed / success。利用者実機と配布切替は未検証。
+
+### 移植単位: 親子プロセス一覧の取得とランチャー接続
+
+Issues無効のためPR #1で追跡。oscompat.proc_pairs() をRustへ接続する。Linuxは /proc のASCII十進PIDディレクトリを列挙し、statの最後の閉じ括弧以降からstateに続くppid（第4フィールド）を読む。commは非UTF-8も許容。ゾンビも旧実装同様に一覧に含め、個別の読み取り失敗・不正行は省略、ディレクトリ列挙失敗は観測不能。Windowsは CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)、Process32FirstW/NextW のPROCESSENTRY32Wを用い、INVALID_HANDLE_VALUEとERROR_NO_MORE_FILESを区別し、ハンドルを必ず閉じる。PID 0・親PID 0も旧実装同様に受理する。順序はOS列挙順で保証しない。瞬間観測であり終了やPID再利用への安全性は保証しない。
+
+proc-pairs-v1 は引数なし、ヘッダーに続き各行にPID、TAB、親PID（ともにu32十進値）。空一覧はヘッダーのみ、観測不能・余分な引数は非ゼロ終了。既存のSYNC_NATIVE_EXE明示方式で5秒timeout、異常応答は旧Pythonへ戻す。statの解析は既存の生成時刻解析と共有。参照fixture、実子の親PID照合、異常応答と空一覧をテストする。終了操作は別単位で扱う。

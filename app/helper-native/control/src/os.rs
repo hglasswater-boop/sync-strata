@@ -228,9 +228,7 @@ pub fn installed_mem_gib() -> Option<f64> {
 
 /// /proc/PID/stat field 22, in clock ticks since boot. The comm field is opaque.
 pub fn parse_proc_created(stat: &[u8]) -> Option<u64> {
-    let end = stat.iter().rposition(|&byte| byte == b')')?;
-    let mut fields = stat.get(end + 1..)?.split(|byte| byte.is_ascii_whitespace())
-        .filter(|field| !field.is_empty());
+    let mut fields = proc_stat_fields(stat)?;
     let state = fields.next()?;
     if state.len() != 1 || state == b"Z" || state == b"X" { return None; }
     std::str::from_utf8(fields.nth(18)?).ok()?.parse().ok()
@@ -277,3 +275,69 @@ pub fn proc_created(pid: u32) -> Option<u64> {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn proc_created(_pid: u32) -> Option<u64> { None }
+
+
+fn proc_stat_fields(stat: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
+    let end = stat.iter().rposition(|&byte| byte == b')')?;
+    Some(stat.get(end + 1..)?.split(|byte| byte.is_ascii_whitespace())
+        .filter(|field| !field.is_empty()))
+}
+
+/// /proc/PID/stat field 4. Unlike creation-time observation, includes zombies.
+pub fn parse_proc_parent(stat: &[u8]) -> Option<u32> {
+    let mut fields = proc_stat_fields(stat)?;
+    if fields.next()?.len() != 1 { return None; }
+    std::str::from_utf8(fields.next()?).ok()?.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+pub fn proc_pairs() -> Option<Vec<(u32, u32)>> {
+    let mut pairs = Vec::new();
+    for entry in std::fs::read_dir("/proc").ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse::<u32>().ok()) else { continue; };
+        if let Ok(stat) = std::fs::read(entry.path().join("stat")) {
+            if let Some(parent) = parse_proc_parent(&stat) { pairs.push((pid, parent)); }
+        }
+    }
+    Some(pairs)
+}
+
+#[cfg(windows)]
+pub fn proc_pairs() -> Option<Vec<(u32, u32)>> {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32, usage: u32, pid: u32, heap: usize, module: u32,
+        threads: u32, parent: u32, priority: i32, flags: u32, exe: [u16; 260],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut c_void;
+        fn Process32FirstW(snapshot: *mut c_void, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: *mut c_void, entry: *mut ProcessEntry) -> i32;
+        fn GetLastError() -> u32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    struct Snapshot(*mut c_void);
+    impl Drop for Snapshot {
+        fn drop(&mut self) { unsafe { CloseHandle(self.0); } }
+    }
+    let raw = unsafe { CreateToolhelp32Snapshot(2, 0) };
+    if raw.is_null() || raw as isize == -1 { return None; }
+    let snapshot = Snapshot(raw);
+    let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
+    entry.size = std::mem::size_of::<ProcessEntry>() as u32;
+    let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
+    let mut pairs = Vec::new();
+    while ok != 0 {
+        pairs.push((entry.pid, entry.parent));
+        ok = unsafe { Process32NextW(snapshot.0, &mut entry) };
+    }
+    if unsafe { GetLastError() } == 18 { Some(pairs) } else { None }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn proc_pairs() -> Option<Vec<(u32, u32)>> { None }

@@ -22,6 +22,13 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     match command.as_deref().and_then(|s| s.to_str()) {
+        Some("proc-pairs-v1") => {
+            if args.next().is_some() { return Err("proc-pairs-v1 takes no arguments".into()); }
+            let pairs = sync_helper_control::os::proc_pairs().ok_or("process observation unavailable")?;
+            println!("proc-pairs-v1");
+            for (pid, parent) in pairs { println!("{pid}\t{parent}"); }
+            return Ok(());
+        }
         Some("proc-created-v1") => {
             let pid = args.next().and_then(|arg| arg.to_str().and_then(|s| s.parse::<u32>().ok()))
                 .ok_or("invalid PID")?;
@@ -72,7 +79,7 @@ fn run() -> Result<(), String> {
         _ => {}
     }
     if command.as_deref().and_then(|s| s.to_str()) != Some("gpu") {
-        return Err("usage: sync-native proc-created-v1 PID | ports-v1 | memory-v1 | cpu-v1 | installed-memory-v1 | home-v1 USER_HOME | models-v1 USER_HOME SYNC_HOME | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
+        return Err("usage: sync-native proc-pairs-v1 | proc-created-v1 PID | ports-v1 | memory-v1 | cpu-v1 | installed-memory-v1 | home-v1 USER_HOME | models-v1 USER_HOME SYNC_HOME | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
     }
     let mut exe = None;
     let mut primary = None;

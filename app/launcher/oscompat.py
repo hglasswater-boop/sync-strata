@@ -92,6 +92,23 @@ def terminate(pid):
 
 def proc_pairs():
     """(番号, 親の番号) の一覧"""
+    lines = _native_lines("proc-pairs-v1")
+    if lines is not None:
+        pairs = []
+        for line in lines:
+            fields = line.split("\t")
+            if len(fields) != 2 or not all(1 <= len(v) <= 10 and v.isascii() and v.isdigit() for v in fields):
+                break
+            pid, parent = map(int, fields)
+            if max(pid, parent) > 0xffffffff:
+                break
+            pairs.append((pid, parent))
+        else:
+            return pairs
+    return _legacy_proc_pairs()
+
+
+def _legacy_proc_pairs():
     if IS_WIN:
         class PE(ctypes.Structure):
             _fields_ = [("dwSize", ctypes.c_ulong), ("cntUsage", ctypes.c_ulong), ("th32ProcessID", ctypes.c_ulong),

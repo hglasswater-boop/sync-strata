@@ -200,5 +200,43 @@ class NativeProcessCreatedTest(unittest.TestCase):
             self.assertNotEqual(subprocess.run([str(exe), *args], capture_output=True).returncode, 0)
 
 
+class NativeProcessPairsTest(unittest.TestCase):
+    def test_protocol_and_fallback(self):
+        exe = str(Path.cwd() / ("sync-native" + oscompat.EXE))
+        for payload, expected in (("0\t0\n123\t42\n", [(0, 0), (123, 42)]), ("", [])):
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), \
+                 patch.object(oscompat, "_legacy_proc_pairs", side_effect=AssertionError("legacy called")), \
+                 patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "proc-pairs-v1\n" + payload)) as run:
+                self.assertEqual(oscompat.proc_pairs(), expected)
+                self.assertEqual(run.call_args.args[0], [exe, "proc-pairs-v1"])
+        for bad in ("1\n", "1\t2\t3\n", "-1\t2\n", "1\t4294967296\n", "1\t\n", "\n"):
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), \
+                 patch.object(oscompat, "_legacy_proc_pairs", return_value=[(42, 1)]), \
+                 patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "proc-pairs-v1\n" + bad)):
+                self.assertEqual(oscompat.proc_pairs(), [(42, 1)])
+        with patch.dict(os.environ, {"SYNC_NATIVE_EXE": ""}), \
+             patch.object(oscompat, "_legacy_proc_pairs", return_value=[(42, 1)]), \
+             patch.object(oscompat.subprocess, "run") as run:
+            self.assertEqual(oscompat.proc_pairs(), [(42, 1)])
+            run.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("SYNC_NATIVE_TEST") == "1", "requires built Rust binary")
+    def test_actual_parent_child(self):
+        exe = Path(__file__).resolve().parents[1] / "helper-native/control/target/debug" / ("sync-native" + oscompat.EXE)
+        self.assertTrue(exe.is_file(), exe)
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            pair = (child.pid, os.getpid())
+            self.assertIn(pair, oscompat._legacy_proc_pairs())
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": str(exe)}), \
+                 patch.object(oscompat, "_legacy_proc_pairs", side_effect=AssertionError("legacy called")):
+                self.assertIn(pair, oscompat.proc_pairs())
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=10)
+        self.assertNotEqual(subprocess.run([str(exe), "proc-pairs-v1", "extra"], capture_output=True).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
