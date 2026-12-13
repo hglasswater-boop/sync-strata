@@ -159,5 +159,46 @@ class NativeInstalledPathsTest(unittest.TestCase):
             self.assertNotEqual(subprocess.run([str(exe), *args], capture_output=True).returncode, 0)
 
 
+class NativeProcessCreatedTest(unittest.TestCase):
+    def test_protocol_and_fallback(self):
+        exe = str(Path.cwd() / ("sync-native" + oscompat.EXE))
+        for value, expected in (("123456789", 123456789), ("0", 0), ("unknown", None)):
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), \
+                 patch.object(oscompat, "_legacy_proc_created", side_effect=AssertionError("legacy called")), \
+                 patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "proc-created-v1\n" + value + "\n")) as run:
+                self.assertEqual(oscompat.proc_created(123), expected)
+                self.assertEqual(run.call_args.args[0], [exe, "proc-created-v1", "123"])
+        for bad in ("", "-1", "1.0", "18446744073709551616", "1\n2"):
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), \
+                 patch.object(oscompat, "_legacy_proc_created", return_value=42), \
+                 patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "proc-created-v1\n" + bad + "\n")):
+                self.assertEqual(oscompat.proc_created(123), 42)
+        with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), patch.object(oscompat.subprocess, "run") as run:
+            self.assertIsNone(oscompat.proc_created(0))
+            run.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("SYNC_NATIVE_TEST") == "1", "requires built Rust binary")
+    def test_actual_process_identity(self):
+        exe = Path(__file__).resolve().parents[1] / "helper-native/control/target/debug" / ("sync-native" + oscompat.EXE)
+        self.assertTrue(exe.is_file(), exe)
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            expected = oscompat._legacy_proc_created(child.pid)
+            self.assertIsNotNone(expected)
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": str(exe)}), \
+                 patch.object(oscompat, "_legacy_proc_created", side_effect=AssertionError("legacy called")):
+                self.assertEqual(oscompat.proc_created(child.pid), expected)
+                self.assertEqual(oscompat.proc_created(child.pid), expected)
+                child.terminate()
+                child.wait(timeout=10)
+                self.assertIsNone(oscompat.proc_created(child.pid))
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+        for args in (["proc-created-v1"], ["proc-created-v1", "-1"], ["proc-created-v1", "1", "extra"]):
+            self.assertNotEqual(subprocess.run([str(exe), *args], capture_output=True).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -224,3 +224,56 @@ pub fn installed_mem_gib() -> Option<f64> {
     #[cfg(not(any(windows, target_os = "linux")))]
     { None }
 }
+
+
+/// /proc/PID/stat field 22, in clock ticks since boot. The comm field is opaque.
+pub fn parse_proc_created(stat: &[u8]) -> Option<u64> {
+    let end = stat.iter().rposition(|&byte| byte == b')')?;
+    let mut fields = stat.get(end + 1..)?.split(|byte| byte.is_ascii_whitespace())
+        .filter(|field| !field.is_empty());
+    let state = fields.next()?;
+    if state.len() != 1 || state == b"Z" || state == b"X" { return None; }
+    std::str::from_utf8(fields.nth(18)?).ok()?.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+pub fn proc_created(pid: u32) -> Option<u64> {
+    if pid == 0 { return None; }
+    parse_proc_created(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)
+}
+
+#[cfg(windows)]
+pub fn proc_created(pid: u32) -> Option<u64> {
+    use std::ffi::c_void;
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime { low: u32, high: u32 }
+    impl FileTime {
+        fn value(&self) -> u64 { (u64::from(self.high) << 32) | u64::from(self.low) }
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn GetProcessTimes(handle: *mut c_void, created: *mut FileTime, exited: *mut FileTime,
+            kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+    }
+    struct Handle(*mut c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) { unsafe { CloseHandle(self.0); } }
+    }
+    if pid == 0 { return None; }
+    let raw = unsafe { OpenProcess(0x00101000, 0, pid) };
+    if raw.is_null() { return None; }
+    let handle = Handle(raw);
+    let (mut created, mut exited, mut kernel, mut user) = (
+        FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
+    if unsafe { GetProcessTimes(handle.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0 { return None; }
+    // Exit FILETIME is undefined while running; use the process handle instead.
+    if unsafe { WaitForSingleObject(handle.0, 0) } != 258 { return None; }
+    Some(created.value())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn proc_created(_pid: u32) -> Option<u64> { None }

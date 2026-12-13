@@ -25,6 +25,20 @@ if not IS_WIN and not getattr(subprocess.Popen, "_s2_patched", False):
 # ---------------------------------------------------------------- プロセス
 def proc_created(pid):
     """生まれた時刻（OS ごとの数．比べるだけに使う）．無い・終わったなら None"""
+    if type(pid) is int and 0 < pid <= 0xffffffff:
+        lines = _native_lines("proc-created-v1", str(pid))
+        if lines is not None and len(lines) == 1:
+            value = lines[0]
+            if value == "unknown":
+                return None
+            if 1 <= len(value) <= 20 and value.isascii() and value.isdigit():
+                created = int(value)
+                if created <= 0xffffffffffffffff:
+                    return created
+    return _legacy_proc_created(pid)
+
+
+def _legacy_proc_created(pid):
     if not pid:
         return None
     if IS_WIN:

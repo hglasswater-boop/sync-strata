@@ -105,3 +105,33 @@ fn reference_sysfs_installed_memory() {
     fs::write(base.join("block_size_bytes"), "ffffffffffffffff").unwrap();
     assert_eq!(installed_from_sysfs(&base), None);
 }
+
+
+#[test]
+fn reference_process_stat() {
+    use sync_helper_control::os::parse_proc_created;
+    // Fields 3..22: state, 18 intervening fields, starttime.
+    let fields = ["1"; 18].join(" ");
+    let stat = format!("123 (worker ) name) S {fields} 987654 0");
+    assert_eq!(parse_proc_created(stat.as_bytes()), Some(987654));
+    for state in ["Z", "X"] {
+        let stat = format!("123 (worker) {state} {fields} 987654");
+        assert_eq!(parse_proc_created(stat.as_bytes()), None);
+    }
+    let mut non_utf8 = b"123 (\xff) R ".to_vec();
+    non_utf8.extend_from_slice(format!("{fields} 42").as_bytes());
+    assert_eq!(parse_proc_created(&non_utf8), Some(42));
+    assert_eq!(parse_proc_created(b"123 (worker) S 1"), None);
+    assert_eq!(parse_proc_created(b"invalid"), None);
+    let invalid = format!("123 (worker) S {fields} -1");
+    assert_eq!(parse_proc_created(invalid.as_bytes()), None);
+}
+
+#[test]
+fn actual_process_identity() {
+    use sync_helper_control::os::proc_created;
+    let pid = std::process::id();
+    let created = proc_created(pid).expect("current process creation time");
+    assert_eq!(proc_created(pid), Some(created));
+    assert_eq!(proc_created(0), None);
+}

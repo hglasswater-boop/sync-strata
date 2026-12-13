@@ -142,3 +142,15 @@ Issues無効のためPR #1で追跡。既存の oscompat.mem_gib() と cpu_flags
 Issues無効のためPR #1で追跡。既存の SYNC_NATIVE_EXE 明示指定方式と共通呼出を使う。installed-memory-v1 はヘッダーと正の有限GiB値1行、または unknown 1行（正常に観測不能と判断した結果はNone、CIMを二重実行しない）。Windowsの30秒CIMを考慮して呼出期限35秒とする。起動/形式異常では旧実装に戻るため最悪時には旧観測の期限も追加される。無効な試験用overrideはRustで無視し、旧経路は変更しない。
 
 home-v1 USER_HOME と models-v1 USER_HOME SYNC_HOME はRustの既定パス関数を呼ぶ。ユーザーホームだけは移行中のPython expanduserで解決し、未展開の ~ は空引数で渡す。LOCALAPPDATA/XDG_CONFIG_HOME/XDG_DATA_HOME は子環境から取得。結果はUTF-8のバイト列を16進小文字にして1行で返すため、非ASCII・空白・改行を含むパスも保持する。UTF-8で表現不能・空・不正な応答・余分な引数は拒否し、既存Pythonに戻す。相対設定値は従来通り受理。ファイルの生成や移動はしない。既存のPython既定値とRust実行結果の比較、override、unknown、異常値、Unicodeパスをテストする。実機・配布・旧経路削除は後続。
+
+### 搭載RAM・既定パス接続の検証記録
+
+コミット `33ca48a8763ab3983f5e7f0fded88ac7ee4c58be` の CI [49051175641](https://github.com/hglasswater-boop/sync-strata/actions/runs/49051175641) は completed / success。利用者実機・配布切替は未検証。
+
+### 移植単位: プロセス生成時刻の取得とランチャー接続
+
+Issues無効のためPR #1で追跡。oscompat.proc_created(pid) の読み取り専用観測をRustへ移す。Linuxは /proc/PID/stat の最後の閉じ括弧以降をASCII空白で分割し、第22フィールドのstarttime（clock ticks）を読む。名前の空白・閉じ括弧・非UTF-8を許容。Z/X、欠落・不正フィールド、取得不能はNone。Windowsは OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE)、GetProcessTimes、WaitForSingleObject(0) を使い、FILETIMEの64bit値を返す。実行中（WAIT_TIMEOUT）以外、API失敗ならNone。旧実装よりSYNCHRONIZE権限を追加するため取得不能になる場合がある。終了時刻は実行中未定義のため参照せず、終了コード259との混同も避ける。ハンドルは必ず閉じる。PID 0はNone。PID再利用対策の照合値の単位を変えず、観測自体は将来のPID再利用を防止しない。
+
+proc-created-v1 PID はヘッダーとu64十進値1行、または unknown 1行。引数不正は非ゼロ終了。既存の SYNC_NATIVE_EXE 明示経路を使い、正常なunknownはNone、起動/形式異常は旧Pythonへ戻す。Pythonの通常の正のu32整数PIDのみ委譲し、その他の入力は従来経路を維持する。参照stat fixture、実子プロセスの生成時刻の一致と終了後の観測、異常応答のテストを追加する。プロセス一覧・終了処理のRust移植、安全な終了ハンドル保持は別単位とし、今回は終了操作を追加しない。
+
+エンジンの権限再確認: 上流 hiruhiru2005/sync-strata-engine は公開・allow_forking=true・push=false、所有者側 hglasswater-boop/sync-strata-engine の取得は404。接続にはfork作成操作がないため、ユーザーがGitHubでフォークを作成しアクセスを許可する必要がある。アプリ側の作業は独立して継続する。
