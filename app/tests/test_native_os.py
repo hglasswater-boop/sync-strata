@@ -106,5 +106,58 @@ class NativeMemoryCpuTest(unittest.TestCase):
             self.assertNotEqual(subprocess.run([str(exe), command, "extra"], capture_output=True).returncode, 0)
 
 
+class NativeInstalledPathsTest(unittest.TestCase):
+    def test_installed_values(self):
+        exe = str(Path.cwd() / ("sync-native" + oscompat.EXE))
+        for value, expected in (("64.125", 64.125), ("unknown", None)):
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), \
+                 patch.object(oscompat, "_legacy_installed_mem_gib", side_effect=AssertionError("legacy called")), \
+                 patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "installed-memory-v1\n" + value + "\n")) as run:
+                self.assertEqual(oscompat.installed_mem_gib(), expected)
+                self.assertEqual(run.call_args.args[0], [exe, "installed-memory-v1"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 35)
+        for bad in ("nan", "inf", "-1", "0", "64\nextra", ""):
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), \
+                 patch.object(oscompat, "_legacy_installed_mem_gib", return_value=32.0), \
+                 patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "installed-memory-v1\n" + bad + "\n")):
+                self.assertEqual(oscompat.installed_mem_gib(), 32.0)
+
+    def test_path_protocol(self):
+        exe = str(Path.cwd() / ("sync-native" + oscompat.EXE))
+        path = str(Path.cwd() / "日本語 folder")
+        for command, call, legacy in (("home-v1", oscompat.default_home, "_legacy_default_home"),
+                                       ("models-v1", lambda: oscompat.default_models_dir(path), "_legacy_default_models_dir")):
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), \
+                 patch.object(oscompat, legacy, side_effect=AssertionError("legacy called")), \
+                 patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, command + "\n" + path.encode("utf-8").hex() + "\n")) as run:
+                self.assertEqual(call(), path)
+                self.assertEqual(run.call_args.args[0][:2], [exe, command])
+            for bad in ("", "0", "zz", "ff", "00", "61 62", "61\n62"):
+                with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), \
+                     patch.object(oscompat, legacy, return_value="reference"), \
+                     patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, command + "\n" + bad + "\n")):
+                    self.assertEqual(call(), "reference")
+
+    @unittest.skipUnless(os.environ.get("SYNC_NATIVE_TEST") == "1", "requires built Rust binary")
+    def test_actual_installed_and_paths(self):
+        exe = Path(__file__).resolve().parents[1] / "helper-native/control/target/debug" / ("sync-native" + oscompat.EXE)
+        self.assertTrue(exe.is_file(), exe)
+        custom = str(Path.cwd() / "日本語 folder")
+        for config in ("", custom, "relative"):
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": str(exe), "SYNC_RAM_INSTALLED_GIB": "64.125",
+                                         "LOCALAPPDATA": config, "XDG_CONFIG_HOME": config, "XDG_DATA_HOME": config}):
+                expected_home = oscompat._legacy_default_home()
+                expected_models = oscompat._legacy_default_models_dir(expected_home)
+                self.assertEqual(oscompat._legacy_installed_mem_gib(), 64.125)
+                with patch.object(oscompat, "_legacy_default_home", side_effect=AssertionError("legacy called")), \
+                     patch.object(oscompat, "_legacy_default_models_dir", side_effect=AssertionError("legacy called")), \
+                     patch.object(oscompat, "_legacy_installed_mem_gib", side_effect=AssertionError("legacy called")):
+                    self.assertEqual(os.path.normpath(oscompat.default_home()), os.path.normpath(expected_home))
+                    self.assertEqual(os.path.normpath(oscompat.default_models_dir(expected_home)), os.path.normpath(expected_models))
+                    self.assertEqual(oscompat.installed_mem_gib(), 64.125)
+        for args in (["installed-memory-v1", "extra"], ["home-v1"], ["home-v1", "home", "extra"], ["models-v1", "home"]):
+            self.assertNotEqual(subprocess.run([str(exe), *args], capture_output=True).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

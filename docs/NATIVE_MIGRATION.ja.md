@@ -132,3 +132,13 @@ Issues無効のためPR #1で追跡。既存の oscompat.listen_ports() を入�
 ### 移植単位: 可視RAM・CPU観測のランチャー接続
 
 Issues無効のためPR #1で追跡。既存の oscompat.mem_gib() と cpu_flags() を入口として保持。TCPと同じ SYNC_NATIVE_EXE 明示指定・絶対パス・5秒timeout・ASCII応答・旧経路フォールバックを共通化する。memory-v1 はヘッダーに続き総量と空きGiB各1行（有限、総量>0、0<=空き<=総量）、cpu-v1 はAVX2/AVX512F各1行（0または1）。余分な行・非ゼロ終了・不正値は旧経路へ戻る。RustのRAM観測不能は非ゼロ終了。CPU検出の偽値は旧実装同様に機能なしとして扱う。空き容量は時点ごとに変わるためCIでは実機観測の総量一致と空きの範囲、CPUフラグ一致を確認する。搭載RAM取得（Windows CIMの長い期限を伴う）・設定パス・配布は別の移植単位とし、旧Python実装は互換確認まで保持する。
+
+### 可視RAM・CPUランチャー接続の検証記録
+
+コミット `2798265d3ebdf1c3c6025d9688ce44b6956ecd67` の CI [49046991895](https://github.com/hglasswater-boop/sync-strata/actions/runs/49046991895) は completed / success。利用者実機と配布切替は未検証。
+
+### 移植単位: 搭載RAM・既定パスのランチャー接続
+
+Issues無効のためPR #1で追跡。既存の SYNC_NATIVE_EXE 明示指定方式と共通呼出を使う。installed-memory-v1 はヘッダーと正の有限GiB値1行、または unknown 1行（正常に観測不能と判断した結果はNone、CIMを二重実行しない）。Windowsの30秒CIMを考慮して呼出期限35秒とする。起動/形式異常では旧実装に戻るため最悪時には旧観測の期限も追加される。無効な試験用overrideはRustで無視し、旧経路は変更しない。
+
+home-v1 USER_HOME と models-v1 USER_HOME SYNC_HOME はRustの既定パス関数を呼ぶ。ユーザーホームだけは移行中のPython expanduserで解決し、未展開の ~ は空引数で渡す。LOCALAPPDATA/XDG_CONFIG_HOME/XDG_DATA_HOME は子環境から取得。結果はUTF-8のバイト列を16進小文字にして1行で返すため、非ASCII・空白・改行を含むパスも保持する。UTF-8で表現不能・空・不正な応答・余分な引数は拒否し、既存Pythonに戻す。相対設定値は従来通り受理。ファイルの生成や移動はしない。既存のPython既定値とRust実行結果の比較、override、unknown、異常値、Unicodeパスをテストする。実機・配布・旧経路削除は後続。

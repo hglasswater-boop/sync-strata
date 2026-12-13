@@ -2,6 +2,15 @@
 use std::{env, path::PathBuf, process::ExitCode};
 use sync_helper_control::{gpu::{select_nvidia, Engine}, probe::{inventory, valid_uuid}};
 
+fn print_path(command: &str, path: PathBuf) -> Result<(), String> {
+    use std::fmt::Write;
+    let value = path.to_str().filter(|s| !s.is_empty()).ok_or("path is not UTF-8 or empty")?;
+    let mut encoded = String::with_capacity(value.len() * 2);
+    for byte in value.bytes() { write!(&mut encoded, "{byte:02x}").expect("write to String"); }
+    println!("{command}\n{encoded}");
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
     let command = args.next();
@@ -13,6 +22,31 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     match command.as_deref().and_then(|s| s.to_str()) {
+        Some("installed-memory-v1") => {
+            if args.next().is_some() { return Err("installed-memory-v1 takes no arguments".into()); }
+            match sync_helper_control::os::installed_mem_gib() {
+                Some(value) if value.is_finite() && value > 0.0 => println!("installed-memory-v1\n{value}"),
+                _ => println!("installed-memory-v1\nunknown"),
+            }
+            return Ok(());
+        }
+        Some("home-v1") => {
+            let home = PathBuf::from(args.next().ok_or("missing user home")?);
+            if args.next().is_some() { return Err("extra home-v1 argument".into()); }
+            let config = env::var_os(if cfg!(windows) { "LOCALAPPDATA" } else { "XDG_CONFIG_HOME" }).map(PathBuf::from);
+            let path = sync_helper_control::os::default_home(cfg!(windows), Some(&home), config.as_deref())
+                .ok_or("home unavailable")?;
+            return print_path("home-v1", path);
+        }
+        Some("models-v1") => {
+            let home = PathBuf::from(args.next().ok_or("missing user home")?);
+            let sync_home = PathBuf::from(args.next().ok_or("missing sync home")?);
+            if args.next().is_some() { return Err("extra models-v1 argument".into()); }
+            let data = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+            let path = sync_helper_control::os::default_models(cfg!(windows), &sync_home, Some(&home), data.as_deref())
+                .ok_or("models path unavailable")?;
+            return print_path("models-v1", path);
+        }
         Some("memory-v1") => {
             if args.next().is_some() { return Err("memory-v1 takes no arguments".into()); }
             let (total, available) = sync_helper_control::os::memory_gib().ok_or("memory observation unavailable")?;
@@ -28,7 +62,7 @@ fn run() -> Result<(), String> {
         _ => {}
     }
     if command.as_deref().and_then(|s| s.to_str()) != Some("gpu") {
-        return Err("usage: sync-native ports-v1 | memory-v1 | cpu-v1 | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
+        return Err("usage: sync-native ports-v1 | memory-v1 | cpu-v1 | installed-memory-v1 | home-v1 USER_HOME | models-v1 USER_HOME SYNC_HOME | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
     }
     let mut exe = None;
     let mut primary = None;

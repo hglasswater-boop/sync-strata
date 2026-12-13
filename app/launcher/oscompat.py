@@ -110,16 +110,16 @@ def proc_pairs():
 
 
 # ---------------------------------------------------------------- 待ち受け・RAM・CPU
-def _native_lines(command):
+def _native_lines(command, *args, timeout=5):
     exe = os.environ.get("SYNC_NATIVE_EXE")
     if exe and os.path.isabs(exe):
         try:
-            result = subprocess.run([exe, command], capture_output=True,
-                                    encoding="ascii", timeout=5, creationflags=0x08000000 if IS_WIN else 0)
+            result = subprocess.run([exe, command, *args], capture_output=True,
+                                    encoding="ascii", timeout=timeout, creationflags=0x08000000 if IS_WIN else 0)
             lines = result.stdout.splitlines()
             if result.returncode == 0 and lines and lines[0] == command:
                 return lines[1:]
-        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        except (OSError, subprocess.TimeoutExpired, ValueError):
             pass
     return None
 
@@ -209,6 +209,20 @@ def installed_mem_gib():
     """積んでいる RAM（GiB）．11/16: 内蔵 GPU が取る分（UMA）などで見える量が減っても，段はこれで決める．取れなければ None．
     Windows: GetPhysicallyInstalledSystemMemory（無ければ Win32_PhysicalMemory の Capacity の合計）．
     Linux: /sys/devices/system/memory のブロックの数×大きさ（取れなければ None．呼ぶ側が見える量の段にする）"""
+    lines = _native_lines("installed-memory-v1", timeout=35)
+    if lines is not None and len(lines) == 1:
+        if lines[0] == "unknown":
+            return None
+        try:
+            value = float(lines[0])
+            if math.isfinite(value) and value > 0:
+                return value
+        except ValueError:
+            pass
+    return _legacy_installed_mem_gib()
+
+
+def _legacy_installed_mem_gib():
     try:
         o = os.environ.get("SYNC_RAM_INSTALLED_GIB")            # 試し用
         if o:
@@ -287,8 +301,32 @@ def open_url(url):
         subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def _user_home_arg():
+    home = os.path.expanduser("~")
+    return "" if home == "~" else home
+
+
+def _native_path(command, *args):
+    lines = _native_lines(command, *args)
+    if lines is not None and len(lines) == 1:
+        encoded = lines[0]
+        if encoded and len(encoded) % 2 == 0 and all(c in "0123456789abcdef" for c in encoded):
+            try:
+                path = bytes.fromhex(encoded).decode("utf-8")
+                if path and "\x00" not in path:
+                    return path
+            except ValueError:
+                pass
+    return None
+
+
 def default_home():
     """SYNC_HOME の既定（Windows: %LOCALAPPDATA%\\SyncStrata，Linux: $XDG_CONFIG_HOME/SyncStrata＝~/.config/SyncStrata）"""
+    value = _native_path("home-v1", _user_home_arg())
+    return value if value is not None else _legacy_default_home()
+
+
+def _legacy_default_home():
     if IS_WIN:
         return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SyncStrata")
     return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "SyncStrata")
@@ -297,6 +335,15 @@ def default_home():
 def default_models_dir(home):
     """モデルの置き場の既定（Windows: SYNC_HOME\\models，Linux: $XDG_DATA_HOME/SyncStrata/models＝~/.local/share/SyncStrata/models．
     大きいので設定の置き場（~/.config）には置かない）"""
+    path = os.fspath(home) if isinstance(home, (str, bytes, os.PathLike)) else None
+    if isinstance(path, str):
+        value = _native_path("models-v1", _user_home_arg(), path)
+        if value is not None:
+            return value
+    return _legacy_default_models_dir(home)
+
+
+def _legacy_default_models_dir(home):
     if IS_WIN:
         return os.path.join(home, "models")
     return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "SyncStrata", "models")
