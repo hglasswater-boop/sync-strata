@@ -446,3 +446,38 @@ fn reference_acl_grant() {
     assert_eq!(acl_grant("user", true), "user:(OI)(CI)F");
     assert_eq!(acl_grant("user", false), "user:F");
 }
+
+
+/// Request the default browser; success does not imply the page loaded.
+pub fn open_url(url: &str) -> bool {
+    if !["http://", "https://"].iter().any(|prefix| url.strip_prefix(*prefix).is_some_and(|rest| !rest.is_empty()))
+        || url.chars().any(char::is_control) { return false; }
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(hwnd: *mut c_void, operation: *const u16, file: *const u16,
+                parameters: *const u16, directory: *const u16, show: i32) -> isize;
+        }
+        let file: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+        let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+        unsafe { ShellExecuteW(std::ptr::null_mut(), operation.as_ptr(), file.as_ptr(),
+            std::ptr::null(), std::ptr::null(), 1) > 32 }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        extern "C" { fn setsid() -> i32; }
+        let mut command = Command::new("xdg-open");
+        command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // setsid is async-signal-safe; no allocation on the successful path.
+        unsafe { command.pre_exec(|| {
+            if setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        }); }
+        command.spawn().is_ok()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    { false }
+}

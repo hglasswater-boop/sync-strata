@@ -28,6 +28,12 @@ fn run() -> Result<(), String> {
             println!("restrict-v1\n{}", u8::from(sync_helper_control::os::restrict(&path)));
             return Ok(());
         }
+        Some("open-url-v1") => {
+            let url = args.next().and_then(|arg| arg.into_string().ok()).ok_or("invalid URL")?;
+            if args.next().is_some() { return Err("extra open-url-v1 argument".into()); }
+            println!("open-url-v1\n{}", u8::from(sync_helper_control::os::open_url(&url)));
+            return Ok(());
+        }
         Some("proc-terminate-v1") => {
             let pid = args.next().and_then(|arg| arg.to_str().and_then(|s| s.parse::<u32>().ok()))
                 .ok_or("invalid PID")?;
@@ -95,7 +101,7 @@ fn run() -> Result<(), String> {
         _ => {}
     }
     if command.as_deref().and_then(|s| s.to_str()) != Some("gpu") {
-        return Err("usage: sync-native restrict-v1 PATH | proc-terminate-v1 PID CREATED | proc-pairs-v1 | proc-created-v1 PID | ports-v1 | memory-v1 | cpu-v1 | installed-memory-v1 | home-v1 USER_HOME | models-v1 USER_HOME SYNC_HOME | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
+        return Err("usage: sync-native open-url-v1 URL | restrict-v1 PATH | proc-terminate-v1 PID CREATED | proc-pairs-v1 | proc-created-v1 PID | ports-v1 | memory-v1 | cpu-v1 | installed-memory-v1 | home-v1 USER_HOME | models-v1 USER_HOME SYNC_HOME | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
     }
     let mut exe = None;
     let mut primary = None;

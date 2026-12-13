@@ -345,6 +345,14 @@ def _legacy_restrict(p):
 
 def open_url(url):
     """既定のブラウザーで開く"""
+    if os.environ.get("SYNC_NATIVE_EXE"):
+        if _native_lines("open-url-v1", url) != ["1"]:
+            raise OSError("native browser launch failed")
+        return
+    _legacy_open_url(url)
+
+
+def _legacy_open_url(url):
     if IS_WIN:
         os.startfile(url)
     else:

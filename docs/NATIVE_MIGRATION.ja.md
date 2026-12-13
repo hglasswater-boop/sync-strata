@@ -182,3 +182,11 @@ proc-terminate-v1 PID CREATED はヘッダーと0/1の1行、引数不正は非�
 ### 移植単位: ファイルアクセス権設定
 
 Issues無効のためPR #1で追跡。restrict-v1 PATH は既存restrictの操作をRustへ移す。Unixでは既存のディレクトリ0700、その他0600を維持し、シンボリックリンクの扱いも従来通り対象を追う。Windowsでは既存のUSERNAMEとicacls引数を維持し、shellを介さず実行、終了コードを確認する。既存の明示ACLを全て除去する仕様ではない。USERNAME欠落・操作失敗は0、成功は1。明示されたネイティブ経路では異常時も再実行せずOSErrorを通知する（従来の失敗黙殺からの意図的変更）。未指定時は旧経路を維持。パスはOS文字列で渡す。Unixの実ファイル・ディレクトリの権限比較、Windowsの引数生成、異常応答をテストする。Windows ACL実機検証とブラウザー起動は後続。
+
+### ファイルアクセス権設定の検証記録
+
+コミット `1c0a413c3771686ec1d7dfe501c13a8a7889ed1d` の CI [49141880601](https://github.com/hglasswater-boop/sync-strata/actions/runs/49141880601) は completed / success。Windows ACL実機・配布切替は未検証。
+
+### 移植単位: ブラウザー起動
+
+Issues無効のためPR #1で追跡。open-url-v1 URL はHTTP/HTTPSの非空URLのみ受理し、WindowsではShellExecuteWのopen、Linuxではxdg-openをshellなしで起動する。Linuxでは標準入出力をnullにし、新規セッションで起動する。起動要求の成功のみを1、失敗を0として返す。ブラウザー表示完了は保証しない。SYNC_NATIVE_EXE明示時は異常応答もOSErrorとし、二重起動を避けるため旧経路へ戻さない。未指定時は既存動作を保持。Linuxの偽xdg-openで引数保持を確認し、Windowsの実ブラウザー起動は実機検証とする。

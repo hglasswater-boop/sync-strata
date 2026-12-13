@@ -328,5 +328,42 @@ class NativeRestrictTest(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(p.stat().st_mode), expected)
 
 
+class NativeOpenUrlTest(unittest.TestCase):
+    def test_protocol(self):
+        exe = str(Path.cwd() / ("sync-native" + oscompat.EXE))
+        url = "https://localhost:8080/a?x=1&y=2"
+        with patch.dict(os.environ, {"SYNC_NATIVE_EXE": exe}), patch.object(oscompat, "_legacy_open_url") as old:
+            for payload in ("1", "0", "1\nextra"):
+                with patch.object(oscompat.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "open-url-v1\n" + payload + "\n")) as run:
+                    if payload == "1":
+                        self.assertIsNone(oscompat.open_url(url))
+                    else:
+                        with self.assertRaises(OSError):
+                            oscompat.open_url(url)
+                    self.assertEqual(run.call_args.args[0], [exe, "open-url-v1", url])
+            old.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("SYNC_NATIVE_TEST") == "1" and not oscompat.IS_WIN, "requires Linux Rust binary")
+    def test_fake_browser(self):
+        import tempfile
+        import time
+        exe = Path(__file__).resolve().parents[1] / "helper-native/control/target/debug" / "sync-native"
+        with tempfile.TemporaryDirectory() as tmp:
+            opener = Path(tmp) / "xdg-open"
+            result = Path(tmp) / "result"
+            opener.write_text('#!/bin/sh\nprintf "%s" "$1" > "$RESULT"\n')
+            opener.chmod(0o700)
+            url = "https://localhost/a?x=1&y=2"
+            with patch.dict(os.environ, {"SYNC_NATIVE_EXE": str(exe), "PATH": tmp, "RESULT": str(result)}):
+                oscompat.open_url(url)
+                for _ in range(100):
+                    if result.exists() and result.read_text() == url:
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(result.read_text(), url)
+                with self.assertRaises(OSError):
+                    oscompat.open_url("file:///tmp/example")
+
+
 if __name__ == "__main__":
     unittest.main()
