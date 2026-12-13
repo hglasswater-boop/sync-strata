@@ -355,7 +355,7 @@ def learned_profile(model_id):
     return H.path("engine-data", f"expert-profile-{model_id}.bin")
 
 
-def make_config(pick, engine, extra_env, context=None):
+def make_config(pick, engine, extra_env, context=None, selected=None):
     c = json.load(open(TEMPLATE, encoding="utf-8"))
     args = list(c["args"])
     # 11/15 S2: 入れた先のひな形（engine-template.json）は道のりを持たない．置き場はここで入れる
@@ -412,7 +412,7 @@ def make_config(pick, engine, extra_env, context=None):
         c["vision"]["mmproj"] = sp["vision.mmproj"]   # 11/15: VRAM の入れ替えの下限（既定 1.5）．pack ごとの値（PACKS の min_gain．無ければ 3）
     try:                                             # 11/16 係 S3: Windows の Radeon（HIP）は backend=hip と，単体の装置の番号（内蔵があると単体は 1 にずれる＝上流 #325）を渡す
         import sync_env as _SE
-        _ev = _SE.check()
+        _ev = selected if selected is not None else _SE.check()
         if _ev["gpu"].get("vendor") == "nvidia" and _ev["gpu"].get("index") is not None:
             c["gpu"] = int(_ev["gpu"]["index"])      # 11/18: 選んだ NVIDIA の GPU の番号（nvidia-smi の番号．server.py が CUDA_DEVICE_ORDER=PCI_BUS_ID で渡す）
         if _ev["gpu"].get("vendor") == "amd" and _ev["engine"]:     # 11/18 係 A1: Linux の Radeon も（前は Windows だけ．Linux はひな形の "gpu": 0 が残り，内蔵 GPU のある PC で 0 番＝内蔵で起きうる）
@@ -455,7 +455,7 @@ def make_config(pick, engine, extra_env, context=None):
         env["STRATA_QL_KEEP_UNBUFFERED"] = "0"   # UNBUFFERED_LOAD=0 より強く効き，ファイルの側が直接読みのままだった（11/18 の測りで確認）
     try:      # 11/18: Pascal（cc 6.x．CUDA 12 のキット）は，答えを変えずに prompt の読みを速くする本家の 2 つの旗を入れる
         import sync_env as _SE2   # （STRATA_PATTN_SM60＝int8 K/V の prompt の注意を 1 本の核で．STRATA_DENSE_F32＝密な投影を cublasSgemm で．どちらも本家が P40 で測った）．
-        _g2 = _SE2.check()["gpu"]  # STRATA_QL_GDN_KH_SM6X は Pascal で測っていないので入れない．V100（cc 7.0）は対象外
+        _g2 = (selected if selected is not None else _SE2.check())["gpu"]  # STRATA_QL_GDN_KH_SM6X は Pascal で測っていないので入れない．V100（cc 7.0）は対象外
         if _g2.get("vendor") == "nvidia" and 0 < float(_g2.get("cc") or 0) < 7.0:
             env.setdefault("STRATA_PATTN_SM60", "1")
             env.setdefault("STRATA_DENSE_F32", "1")
@@ -497,6 +497,13 @@ def make_config(pick, engine, extra_env, context=None):
     for kv in extra_env:
         k, _, v = kv.partition("=")
         env[k] = v
+    primary = os.environ.get("SYNC_PRIMARY_GPU_UUID", "").strip()
+    if primary:
+        if selected is None or not selected["ok"] or selected["gpu"].get("uuid") != primary:
+            raise ValueError("Primary GPU selection is missing or invalid")
+        c["gpu"] = int(selected["gpu"]["index"])
+        env["CUDA_VISIBLE_DEVICES"] = primary
+        env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
     os.makedirs(f"{ROOT}/cfg", exist_ok=True)
     log = os.path.normpath(f"{ROOT}/strata-auto.log")    # 11/16: Windows は「\」，Linux は「/」のまま（前は Linux でも「\」に替えて 1 つのファイル名になっていた）
     c["model_name"] = "qwen3.8-flash-next-" + pick["id"]      # API の /v1/models に出る名前を，実際に読み込む pack に合わせる
@@ -707,6 +714,14 @@ def start_engine(cfg, s, key):
     port = s["api_port"]
     fake = os.environ.get("SYNC_ENGINE_CMD")
     child_env = dict(os.environ)
+    primary = os.environ.get("SYNC_PRIMARY_GPU_UUID", "").strip()
+    if primary:
+        with open(cfg, encoding="utf-8") as config_file:
+            configured = json.load(config_file)
+        if configured.get("env", {}).get("CUDA_VISIBLE_DEVICES") != primary:
+            raise ValueError("Primary GPU UUID differs from engine config")
+        child_env["CUDA_VISIBLE_DEVICES"] = primary
+        child_env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
     if key:
         child_env["STRATA_API_KEY"] = key          # 引数に書かない（プロセスの一覧に出さない）
     if fake:
@@ -805,11 +820,14 @@ def degraded_start(rep, seats_gib, vram_total_gib=0.0):
     return expect >= 100 and n < 0.25 * expect
 
 
+GPU_UUID = None
 GPU_IDX = 0     # 11/18 係 A1: 選んだ NVIDIA の GPU の番号（main で決める．起動のやり直しの VRAM の待ちもその GPU を見る）
 
 
 def vram_free_now():
     g = wintune.nvidia()
+    if GPU_UUID:
+        return next((row.get("vram_free_mib") for row in g if row.get("uuid") == GPU_UUID), None)
     if not g:
         return None
     return (g[GPU_IDX] if 0 <= GPU_IDX < len(g) else g[0]).get("vram_free_mib")
@@ -968,10 +986,21 @@ def main(argv=None):
         return done(3, error=pre["error"])
     # 11/18: NVIDIA の GPU が複数のとき，sync_env が選んだ GPU（対応するキットがあり世代が新しく VRAM の大きい物）を先頭にする．
     # 自動設定（choose・起動のやり直しの VRAM の待ち）は先頭の GPU を見るので，選んだ GPU の VRAM で決まる．エンジンもその番号で起こす（make_config）
+    global GPU_IDX, GPU_UUID
+    GPU_IDX = 0
+    GPU_UUID = None
     _gi = ev["gpu"].get("index") if ev["gpu"].get("vendor") == "nvidia" else None
-    if _gi is not None and len(pre.get("gpus") or []) > 1 and 0 <= int(_gi) < len(pre["gpus"]):
+    primary = os.environ.get("SYNC_PRIMARY_GPU_UUID", "").strip()
+    if primary:
+        rows = pre.get("gpus") or []
+        matches = [g for g in rows if g.get("uuid") == primary]
+        if len(matches) != 1:
+            return done(3, error="Primary GPU UUID not found in VRAM preflight")
+        pre["gpus"] = matches + [g for g in rows if g.get("uuid") != primary]
+        GPU_UUID = primary
+        say(f"  ・Primary GPU: {matches[0].get('name')} ({primary})")
+    elif _gi is not None and len(pre.get("gpus") or []) > 1 and 0 <= int(_gi) < len(pre["gpus"]):
         pre["gpus"] = [pre["gpus"][int(_gi)]] + [g for i, g in enumerate(pre["gpus"]) if i != int(_gi)]
-        global GPU_IDX
         GPU_IDX = int(_gi)
         say(f"  ・GPU が {len(pre['gpus'])} 枚あります。{pre['gpus'][0].get('name')}（{_gi} 番）を使います。")
     if ev["gpu"].get("vendor") == "amd" and pre.get("gpus"):
@@ -1014,7 +1043,7 @@ def main(argv=None):
         return done(4, error="手元にモデルがありません", why=why, first_run=True)
     pick["kv_format"] = s.get("kv_format")   # 11/15 係 C
     prev_ctx = config_context(f"{ROOT}/cfg/auto.json")      # 11/17 G: 前の起動の文脈の長さ（変わったら画面に出す）
-    cfg, log = make_config(pick, a.engine, a.env, s["context"])
+    cfg, log = make_config(pick, a.engine, a.env, s["context"], selected=ev)
     new_ctx = config_context(cfg)
     if prev_ctx and new_ctx and prev_ctx != new_ctx:
         why.append(f"文脈の長さが前回の {prev_ctx} から {new_ctx} に変わっています。")
@@ -1066,7 +1095,7 @@ def main(argv=None):
                           "vram_wait_s": round(waited, 1), "vram_free_mib": vfree,
                           "changes": [f"RAM の枠 {cur['budget']} GiB", "ファイルの側をファイルのキャッシュ経由で読む",
                                       f"会話を預ける場所の分 {cur['conv_cache_extra_gib']} GiB"]})
-            cfg, log = make_config(cur, a.engine, a.env, s["context"])
+            cfg, log = make_config(cur, a.engine, a.env, s["context"], selected=ev)
             picked.update(ram_budget_gib=cur["budget"], vram_reserve_mib=cur["reserve"])
             rec.update(config=cfg, retries=tries)
             json.dump(rec, open(f"{ROOT}/last.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
@@ -1090,7 +1119,7 @@ def main(argv=None):
         changes = loosen(attempt + 1, cur, seat_short)
         say("  設定を少し緩めて、もう一度起動します。" + ("、".join(changes) + "。" if changes else "設定は同じです。"))
         tries.append({"attempt": attempt, "reason": why_fail, "slots": rep.get("slots"), "seat_short": seat_short, "vram_wait_s": round(waited, 1), "vram_free_mib": vfree, "changes": changes})
-        cfg, log = make_config(cur, a.engine, a.env, s["context"])
+        cfg, log = make_config(cur, a.engine, a.env, s["context"], selected=ev)
         picked.update(ram_budget_gib=cur["budget"], vram_reserve_mib=cur["reserve"])
         rec.update(config=cfg, retries=tries)
         json.dump(rec, open(f"{ROOT}/last.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)

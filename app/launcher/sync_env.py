@@ -79,6 +79,7 @@ VRAM_WARN_GIB, RAM_WARN_GIB = 12, 32   # 11/15 本人: 推奨は RAM 32 GB・VRA
 EXIT_UNSUPPORTED = 8          # up の終了コード（対応外）
 
 TEXTS = {   # 鍵 → (英語, 日本語, 中国語)．{gpu} などは値で埋める
+    "primary_gpu_missing": ("Primary GPU UUID not found or ambiguous: {uuid}", "指定したGPU UUIDが見つからないか重複しています: {uuid}", "指定的 GPU UUID 不存在或不唯一: {uuid}"),
     "no_gpu": ("No supported GPU was found. An NVIDIA GTX 10 series or newer, or an AMD Radeon RX 6000 series or newer is needed.",
                "対応する GPU が見つかりません。NVIDIA の GTX 10 シリーズ以降か、Radeon の RX 6000 シリーズ以降が必要です。",
                "未找到支持的显卡。需要 NVIDIA GTX 10 系列或更新，或 AMD Radeon RX 6000 系列或更新。"),
@@ -134,18 +135,20 @@ def text(item, lang="ja"):
 
 def _nvidia():
     try:
-        o = subprocess.run(["nvidia-smi", "--query-gpu=name,compute_cap,driver_version,memory.total", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, timeout=10, creationflags=0x08000000)
+        o = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,name,compute_cap,driver_version,memory.total", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=10, creationflags=0x08000000 if OS.IS_WIN else 0)
     except (OSError, subprocess.TimeoutExpired):
         return []
+    if o.returncode != 0:
+        return []
     gpus = []
-    for i, l in enumerate(o.stdout.strip().splitlines()):     # 11/18: i は nvidia-smi の番号（GPU が複数のとき，選んだ GPU でエンジンを起こすため）
+    for l in o.stdout.strip().splitlines():
         p = [x.strip() for x in l.split(",")]
-        if len(p) < 4:
+        if len(p) != 6:
             continue
         try:
-            gpus.append({"name": p[0], "cc": float(p[1]), "driver": p[2],
-                         "vram_gib": round(float(p[3]) / 1024, 1), "index": i})
+            gpus.append({"name": p[2], "cc": float(p[3]), "driver": p[4],
+                         "vram_gib": round(float(p[5]) / 1024, 1), "index": int(p[0]), "uuid": p[1]})
         except ValueError:
             continue
     return gpus
@@ -420,10 +423,15 @@ def _min_vram_gib():
 def check(facts=None):
     f = facts or probe()
     blockers, warnings = [], []
-    g, eng, kind = pick_gpu(f)
+    primary = os.environ.get("SYNC_PRIMARY_GPU_UUID", "").strip()
+    if primary:
+        matches = [g for g in f.get("gpus", []) if g.get("uuid") == primary]
+        g, eng, kind = _pick_nvidia(matches) if len(matches) == 1 else (None, None, "none")
+    else:
+        g, eng, kind = pick_gpu(f)
     name = (g or {}).get("name", "")
     if kind == "none":
-        blockers.append({"key": "no_gpu"})
+        blockers.append({"key": "primary_gpu_missing", "uuid": primary} if primary else {"key": "no_gpu"})
     elif kind == "igpu":
         blockers.append({"key": "igpu_only", "gpu": name})
     elif kind == "too_old" and (g or {}).get("vendor") == "nvidia" and 6.0 <= float(g.get("cc") or 0) < 6.1:
@@ -455,7 +463,7 @@ def check(facts=None):
     notes = [] if f.get("avx512", True) else [{"key": "no_avx512"}]
     return {"ok": not blockers, "blockers": blockers, "warnings": warnings, "notes": notes,
             "engine": eng, "gpu": {"name": name, "vendor": (g or {}).get("vendor"), "kind": kind,
-                                                              "vram_gib": (g or {}).get("vram_gib"), "engine": eng,
+                                                              "vram_gib": (g or {}).get("vram_gib"), "engine": eng, "uuid": (g or {}).get("uuid"),
                                                               # 11/19 0.1.2: 選んだ NVIDIA の GPU の nvidia-smi の番号．前は返しておらず，
                                                               # sync_launch の「選んだ GPU を先頭に・エンジンをその番号で」が働かず，
                                                               # GPU が 2 枚の PC でいつも 0 番で動いた（4060＋3060 で 3060 を選んでも 4060）

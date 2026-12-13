@@ -474,7 +474,7 @@ def stop(name):
         return False
     ok = False
     if r.get("created") is not None and _proc_created(r["pid"]) == r["created"]:
-        ok = OS.terminate(r["pid"])
+        ok = OS.terminate(r["pid"], r["created"])
     d.pop(name, None)
     _save_procs(d)
     return ok
@@ -504,7 +504,7 @@ def stop_tree(name):
     ok = stop(name)
     for c, cc in kids:
         if _proc_created(c) == cc:
-            OS.terminate(c)
+            OS.terminate(c, cc)
     return ok
 
 

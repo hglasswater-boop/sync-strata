@@ -1,0 +1,45 @@
+name: Native helper tests
+on:
+  pull_request:
+    paths:
+      - 'app/helper-native/**'
+      - 'app/launcher/oscompat.py'
+      - 'app/tests/test_native_os.py'
+      - '.github/workflows/native-helper.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-helper-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic app/helper-native/protocol/ipc_fixture.cpp -o /tmp/helper-ipc-fixture
+          echo "STRATA_CPP_FIXTURE=/tmp/helper-ipc-fixture" >> "$GITHUB_ENV"
+      - run: rustup run stable cargo test --manifest-path app/helper-native/control/Cargo.toml --offline
+      - run: rustup run stable cargo build --manifest-path app/helper-native/control/Cargo.toml --target-dir app/helper-native/control/target --offline
+      - run: python -m unittest discover -s app/tests -p test_native_os.py -v
+        env:
+          SYNC_NATIVE_TEST: '1'
+  cpp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic app/helper-native/protocol/test_frame.cpp -o /tmp/helper-frame-test
+          /tmp/helper-frame-test

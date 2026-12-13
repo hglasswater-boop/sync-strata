@@ -5,7 +5,7 @@
   start_new_session=True に読み替える（起こした端末を閉じても残る）．起動の道具のどのファイルもこれを最初に import する．
 - プロセスの生まれた時刻（番号の使い回しの確かめ）・止め方・子の一覧・待ち受けている番号・RAM・CPU の機能を OS ごとに．
 """
-import ctypes, os, signal, subprocess, sys, time
+import ctypes, math, os, signal, subprocess, sys, time
 
 IS_WIN = os.name == "nt"
 EXE = ".exe" if IS_WIN else ""
@@ -25,6 +25,20 @@ if not IS_WIN and not getattr(subprocess.Popen, "_s2_patched", False):
 # ---------------------------------------------------------------- プロセス
 def proc_created(pid):
     """生まれた時刻（OS ごとの数．比べるだけに使う）．無い・終わったなら None"""
+    if type(pid) is int and 0 < pid <= 0xffffffff:
+        lines = _native_lines("proc-created-v1", str(pid))
+        if lines is not None and len(lines) == 1:
+            value = lines[0]
+            if value == "unknown":
+                return None
+            if 1 <= len(value) <= 20 and value.isascii() and value.isdigit():
+                created = int(value)
+                if created <= 0xffffffffffffffff:
+                    return created
+    return _legacy_proc_created(pid)
+
+
+def _legacy_proc_created(pid):
     if not pid:
         return None
     if IS_WIN:
@@ -52,7 +66,18 @@ def proc_created(pid):
     return int(rest[19])              # starttime（起動からの clock tick）
 
 
-def terminate(pid):
+def terminate(pid, expected_created=None):
+    if os.environ.get("SYNC_NATIVE_EXE"):
+        if (type(pid) is not int or not 1 < pid <= 0x7fffffff or pid == os.getpid()
+                or type(expected_created) is not int or not 0 <= expected_created <= 0xffffffffffffffff):
+            return False
+        return _native_lines("proc-terminate-v1", str(pid), str(expected_created), timeout=6) == ["1"]
+    if expected_created is not None and _legacy_proc_created(pid) != expected_created:
+        return False
+    return _legacy_terminate(pid)
+
+
+def _legacy_terminate(pid):
     if IS_WIN:
         k32 = ctypes.windll.kernel32
         h = k32.OpenProcess(0x0001 | 0x1000, False, pid)
@@ -78,6 +103,23 @@ def terminate(pid):
 
 def proc_pairs():
     """(番号, 親の番号) の一覧"""
+    lines = _native_lines("proc-pairs-v1")
+    if lines is not None:
+        pairs = []
+        for line in lines:
+            fields = line.split("\t")
+            if len(fields) != 2 or not all(1 <= len(v) <= 10 and v.isascii() and v.isdigit() for v in fields):
+                break
+            pid, parent = map(int, fields)
+            if max(pid, parent) > 0xffffffff:
+                break
+            pairs.append((pid, parent))
+        else:
+            return pairs
+    return _legacy_proc_pairs()
+
+
+def _legacy_proc_pairs():
     if IS_WIN:
         class PE(ctypes.Structure):
             _fields_ = [("dwSize", ctypes.c_ulong), ("cntUsage", ctypes.c_ulong), ("th32ProcessID", ctypes.c_ulong),
@@ -110,8 +152,38 @@ def proc_pairs():
 
 
 # ---------------------------------------------------------------- 待ち受け・RAM・CPU
+def _native_lines(command, *args, timeout=5):
+    exe = os.environ.get("SYNC_NATIVE_EXE")
+    if exe and os.path.isabs(exe):
+        try:
+            result = subprocess.run([exe, command, *args], capture_output=True,
+                                    encoding="ascii", timeout=timeout, creationflags=0x08000000 if IS_WIN else 0)
+            lines = result.stdout.splitlines()
+            if result.returncode == 0 and lines and lines[0] == command:
+                return lines[1:]
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            pass
+    return None
+
+
 def listen_ports():
     """待ち受けている TCP の番号の集まり（つなぎに行かずに OS に聞く）．読めなければ None"""
+    lines = _native_lines("ports-v1")
+    if lines is not None:
+        ports = set()
+        for line in lines:
+            if not (1 <= len(line) <= 5 and line.isascii() and line.isdigit()):
+                break
+            port = int(line)
+            if port > 65535:
+                break
+            ports.add(port)
+        else:
+            return ports
+    return _legacy_listen_ports()
+
+
+def _legacy_listen_ports():
     out = set()
     if IS_WIN:
         try:
@@ -148,6 +220,18 @@ def listen_ports():
 
 def mem_gib():
     """(全体, 空き) GiB"""
+    lines = _native_lines("memory-v1")
+    if lines is not None and len(lines) == 2:
+        try:
+            total, available = map(float, lines)
+            if math.isfinite(total) and math.isfinite(available) and total > 0 and 0 <= available <= total:
+                return total, available
+        except ValueError:
+            pass
+    return _legacy_mem_gib()
+
+
+def _legacy_mem_gib():
     if IS_WIN:
         class MS(ctypes.Structure):
             _fields_ = [("l", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong), ("avail", ctypes.c_ulonglong),
@@ -167,6 +251,20 @@ def installed_mem_gib():
     """積んでいる RAM（GiB）．11/16: 内蔵 GPU が取る分（UMA）などで見える量が減っても，段はこれで決める．取れなければ None．
     Windows: GetPhysicallyInstalledSystemMemory（無ければ Win32_PhysicalMemory の Capacity の合計）．
     Linux: /sys/devices/system/memory のブロックの数×大きさ（取れなければ None．呼ぶ側が見える量の段にする）"""
+    lines = _native_lines("installed-memory-v1", timeout=35)
+    if lines is not None and len(lines) == 1:
+        if lines[0] == "unknown":
+            return None
+        try:
+            value = float(lines[0])
+            if math.isfinite(value) and value > 0:
+                return value
+        except ValueError:
+            pass
+    return _legacy_installed_mem_gib()
+
+
+def _legacy_installed_mem_gib():
     try:
         o = os.environ.get("SYNC_RAM_INSTALLED_GIB")            # 試し用
         if o:
@@ -206,6 +304,13 @@ def installed_mem_gib():
 
 def cpu_flags():
     """(AVX2, AVX-512F)"""
+    lines = _native_lines("cpu-v1")
+    if lines is not None and len(lines) == 2 and all(value in ("0", "1") for value in lines):
+        return lines[0] == "1", lines[1] == "1"
+    return _legacy_cpu_flags()
+
+
+def _legacy_cpu_flags():
     if IS_WIN:
         k32 = ctypes.windll.kernel32
         return bool(k32.IsProcessorFeaturePresent(40)), bool(k32.IsProcessorFeaturePresent(41))
@@ -218,6 +323,14 @@ def cpu_flags():
 
 def restrict(p):
     """このファイル（やフォルダー）を今の利用者だけが読めるようにする"""
+    if os.environ.get("SYNC_NATIVE_EXE"):
+        if _native_lines("restrict-v1", os.fspath(p), timeout=30) != ["1"]:
+            raise OSError("native permission restriction failed")
+        return
+    _legacy_restrict(p)
+
+
+def _legacy_restrict(p):
     if IS_WIN:
         user = os.environ.get("USERNAME")
         if user:
@@ -232,14 +345,46 @@ def restrict(p):
 
 def open_url(url):
     """既定のブラウザーで開く"""
+    if os.environ.get("SYNC_NATIVE_EXE"):
+        if _native_lines("open-url-v1", url) != ["1"]:
+            raise OSError("native browser launch failed")
+        return
+    _legacy_open_url(url)
+
+
+def _legacy_open_url(url):
     if IS_WIN:
         os.startfile(url)
     else:
         subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def _user_home_arg():
+    home = os.path.expanduser("~")
+    return "" if home == "~" else home
+
+
+def _native_path(command, *args):
+    lines = _native_lines(command, *args)
+    if lines is not None and len(lines) == 1:
+        encoded = lines[0]
+        if encoded and len(encoded) % 2 == 0 and all(c in "0123456789abcdef" for c in encoded):
+            try:
+                path = bytes.fromhex(encoded).decode("utf-8")
+                if path and "\x00" not in path:
+                    return path
+            except ValueError:
+                pass
+    return None
+
+
 def default_home():
     """SYNC_HOME の既定（Windows: %LOCALAPPDATA%\\SyncStrata，Linux: $XDG_CONFIG_HOME/SyncStrata＝~/.config/SyncStrata）"""
+    value = _native_path("home-v1", _user_home_arg())
+    return value if value is not None else _legacy_default_home()
+
+
+def _legacy_default_home():
     if IS_WIN:
         return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SyncStrata")
     return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "SyncStrata")
@@ -248,6 +393,15 @@ def default_home():
 def default_models_dir(home):
     """モデルの置き場の既定（Windows: SYNC_HOME\\models，Linux: $XDG_DATA_HOME/SyncStrata/models＝~/.local/share/SyncStrata/models．
     大きいので設定の置き場（~/.config）には置かない）"""
+    path = os.fspath(home) if isinstance(home, (str, bytes, os.PathLike)) else None
+    if isinstance(path, str):
+        value = _native_path("models-v1", _user_home_arg(), path)
+        if value is not None:
+            return value
+    return _legacy_default_models_dir(home)
+
+
+def _legacy_default_models_dir(home):
     if IS_WIN:
         return os.path.join(home, "models")
     return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "SyncStrata", "models")

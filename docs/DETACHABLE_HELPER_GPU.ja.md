@@ -1,6 +1,8 @@
 # 3060を止めずに3070を解放する設計
 
-状態: 提案。実装・GPU検証は未実施。2026-12-12。
+状態: 段階的実装中。GPU検証は未実施。2026-12-12。
+
+**言語方針（2026-12-12更新・以下の旧プロトタイプ記述に優先）:** 新規の着脱制御・lease・プロセス管理はRust、expert計算・メイン側のdispatch・GPUワーカーはC++/CUDA。Pythonの新規制御実装は移行用の参照に限定し、本番機能には組み込まない。既存ランチャー・APIを含む全体のRust/C++移植を行う。詳細・完了条件は NATIVE_MIGRATION.ja.md を優先する。
 
 ## 目的
 
@@ -147,3 +149,96 @@ CLI案: `sync helper status`、`sync helper detach`、`sync helper attach`。手
 CPU、RAM容量、3060のVRAM容量、PCIe接続幅、画面接続先、kukkiriとComfyUIの版・起動方法は未確認。モデルや個人環境のパスは公開文書へ埋め込まない。これらを確認し、3060単独の成立、RAM予算、カーネル互換性、補助の採算を実装開始時に測る。
 
 同じLLMプロセスを止めずに3070を完全解放する要求には、補助ワーカー方式が適している。ただし、この文書は実装方針であり、既存フォークに完成済みの機能があるという意味ではない。
+
+## 段階1の実装契約（先行PR）
+
+- [x] ランチャーのNVIDIA検出で物理UUIDと実際のindexを取得する。
+- [x] 環境変数 `SYNC_PRIMARY_GPU_UUID` で明示選択する試験用の入口を追加する。未設定では既存の自動選択を維持する。設定したUUIDが不明・重複・非対応なら別GPUにフォールバックせず停止する。
+- [x] 起動の設定とVRAM見積もりが同じ物理GPUを参照する。CUDA子プロセスにはUUIDを渡し、設定の `gpu` は既存エンジンとの互換性のため物理indexを保持する。
+- [x] GPUなしの単体テストを追加する（実行未確認）。
+- [ ] 旧エンジンのUUID指定時のテレメトリ、実機でのCUDA隔離と単GPU推論を確認する。
+- [ ] エンジンフォーク作成後に制御面・ワーカー・expert dispatchを実装する。上流gitlinkは変更しない。
+
+この段階では補助GPUの動的参加・解放は提供しない。既存の稼働中エンジンに設定を適用するには再起動が必要。
+
+試験手順（Windows PowerShell、既存エンジン停止後）:
+
+```powershell
+nvidia-smi --query-gpu=index,uuid,name --format=csv
+$env:SYNC_PRIMARY_GPU_UUID = 'GPU-<3060の実際のUUID>'
+sync env --json
+sync up --api-only
+```
+
+単体テスト: リポジトリルートで `python -m unittest discover -s app/tests -p test_primary_gpu.py`。試験を終了する際は `Remove-Item Env:SYNC_PRIMARY_GPU_UUID` で自動選択に戻す。GPU識別・設定の変更は確認用であり、実機検証完了を意味しない。
+
+## 段階2a: GPUなしの制御状態機械
+
+エンジンのフォークが準備できるまでは `app/launcher/helper_state.py` に副作用のない制御コアを置き、エンジンの制御サービスへ移植する。実際のAPI・GPU・プロセス操作にはまだ接続しない。
+
+- 起動時はDETACHEDだが外部利用の有無は不明。参加開始には外部利用なし・旧ワーカー終了・空き容量確認を呼び出し側から明示する。
+- 受付停止とgeneration更新は同じロック内で行う。READYでのみタスクを受付け、結果採用は同じgenerationの未完了タスクにつき一度。DRAININGに入った時点で未完了タスクを失効（再計算対象とする）。この先行方式は安全性優先であり、境界待ちによる最適化は後続。
+- lease要求は個別のoperationとして記録し、同じownerとidempotency keyで同一要求を再利用する。内容が異なる再利用は拒否する。既存lease中も新規要求ごとに空き容量を確認する。
+- 解放成功には旧ワーカー終了、未完了仕事なし、必要な空きMiBの確認が必要。確認不能なら失敗し、参加は自動で行わない。返却後も外部利用の終了と空き容量の確認は別途必要。
+- 古いgenerationのready通知・結果は拒否する。状態機械はプロセス終了やVRAMを自ら観測しないため、管理サービスが検証した事実を渡す。永続化・Job Object・タイムアウト・IPC・認証・実機試験は後続。
+
+検証: 前回の7件成功・Git blob SHA一致の記録は実行ログを確認できないため撤回し、再検証対象とする。段階1のテスト・統合テスト・GPU試験は未実施。現状はプロトタイプで、operation履歴の保持上限・再起動時の永続化、実際の結果採用と同期する境界、GPU状態観測と予約の競合解消は管理サービス実装時の必須課題とする。
+
+## 段階2b: ワーカー管理アダプター
+
+GPUのない試験用の管理層を `app/launcher/helper_manager.py` に置く。単一の補助UUIDを扱い、プロセス操作は注入したワーカーアダプターに限定する。本番のJob Object、CUDA、IPC、非同期HTTPは後続。管理層は同期的な試験用で、推論タスクの受付・結果採用は状態コアのロックで独立する。
+
+- ワーカー生成はGPU UUIDだけをCUDAに見せる子環境を使用する。ワーカーアダプターは未起動のインスタンスを返し、管理側が参照を保持してから起動する。起動失敗・異常終了時は状態をFAULTEDとし、終了未確認のワーカーを手放さない。
+- attachは外部利用なしの確認、VRAM観測、旧ワーカー終了の全てを必要とする。ready通知はアダプターが検証した場合のみ受理する。
+- lease取得時は受付停止を先に実行し、失効タスクを呼び出し側へ返す。ワーカー停止・終了確認の後にVRAMを観測する。観測不能または停止失敗ならleaseを付与しない。同時lease要求は管理ロックで直列化する。
+- lease返却は自動attachを行わない。冪等な再要求ではワーカー停止や観測を繰り返さない。プロセス操作のタイムアウトはアダプター側の契約とし、実装前に本番接続しない。
+- 試験用アダプターはGPU解放の実証ではない。予約容量の扱い、結果採用の原子性、履歴上限、永続化は引き続き本番統合の必須課題。
+
+### 段階2a・2bの再検証結果
+
+Python 3.13.5で `python -m unittest discover -s app/tests -v` を対象4ファイルのローカル再現環境に対して実行し、状態コア7件＋管理アダプター8件＝15件成功（0.011秒）。DNS制約によりリポジトリ全体はcloneできないため、以下のGit blob SHAとローカルのgit hash-objectの一致を確認した。
+
+| ファイル | Git blob SHA |
+| --- | --- |
+| app/launcher/helper_state.py | 49c1ef916fb27cd60a5c7426379d161b778493b0 |
+| app/launcher/helper_manager.py | 0a26a8b5f1a352713d61332e2d3d35d551851c43 |
+| app/tests/test_helper_state.py | 52e3d5c8af60f62f7e88df9236c2e4e92c2447ce |
+| app/tests/test_helper_manager.py | 916b7fa278d4df6f1c812c9c1eb0f0bc2dba05cd |
+
+生存確認不能時もFAULTEDへ遷移し、ワーカーの終了確認まで参照を保持する。予期しない終了後の再参加ではpollが返す失効タスクを呼び出し側で処理する必要がある。今回の試験は偽ワーカーのみ。段階1テスト、Windows Job Object、実際のCUDAワーカー・解放、IPC、API、expert数値比較は未検証または未実装。
+
+## 段階2c: Windows Job Objectによるプロセス隔離
+
+- 管理側の固定コマンド（絶対パスの実行ファイル、shellなし）を使用し、WindowsではJob Objectに所属させてから実行を開始する。CREATE_SUSPENDEDで生成し、KILL_ON_JOB_CLOSEを設定したJobに割り当て、成功後だけResumeThreadする。親の異常終了でJobハンドルが閉じる場合にも子を残さない。Jobへの割当失敗時は停止したままのプロセスを終了させる。
+- プロセスの起動とモデル準備完了は別。試験用プロトコルではワーカーごとの専用一時ディレクトリ内のreadyファイル（内容はランダムなnonce）で準備完了を通知し、stopファイルで正常終了を要求する。環境変数でパスとnonceを渡す。これはローカルの信頼済みワーカー向けで、本番のモデル・pack・レイアウトハッシュ検証やexpert IPCではない。
+- 期限までに正常終了しない場合はそのJobだけをTerminateJobObjectする。JobのActiveProcesses=0とルートプロセスの終了を確認するまで、ハンドル・ワーカー参照を保持し、解放成功としない。ルートのみ終了して子が残る場合は生存状態不明として管理層をFAULTEDにする。
+- Windows以外ではこのアダプターを起動不可とする。Windows APIの実機検証は別途必要。偽Jobバックエンドでready/stop/強制終了/観測不能の契約をテストする。本番APIやエンジンへの接続は行わない。
+
+### 段階2cの検証結果
+
+Python 3.13.5 (Linux) で、新規 `test_helper_process.py` の7件を実行。6件成功、Windows専用実プロセス試験1件skip（0.189秒）。今回実行した2ファイルのGit blob SHAをGitHubで再取得し、ローカルのgit hash-objectと一致することを確認した。
+
+- `app/launcher/helper_process.py`: `6201422d5d8c3e1962ab5cd69c755b4e8e0de354`
+- `app/tests/test_helper_process.py`: `f95eb4beaeab025870876f2efc3000e55833f5cd`
+
+Windows実機・親の異常終了試験は未実施。CREATE_SUSPENDEDとJob割当の間に親が異常終了した場合、未実行の子が残り得る（CUDA初期化はまだ行われない）。本番化前に原子的なJob割当（PROC_THREAD_ATTRIBUTE_JOB_LIST等）と起動失敗時のクリーンアップを検証する。準備完了タイムアウト後のワーカーは、終了確認まで管理側で参照を保持し、停止を別途要求する必要がある。この段階では制御コアとの実プロセス統合試験、GPUメモリ解放の確認、IPC、エンジンへの接続は未実施。
+
+## 段階2d: 共有メモリIPCの先行プロトタイプ
+
+- GPUなしでC++実装へ移植できる固定長バイナリヘッダーとメモリマップを検証する。初期版はOS共通のファイル-backed mmapで、generationごとの専用ディレクトリ・タスクごとの一意なファイルを使う。共有メモリ性能・ページ固定は未検証。
+- ヘッダーはlittle endianの magic (4 bytes: SHP1)、generation/task_id (各uint64)、payload length (uint32)。入力と結果は別ファイル、結果はflush後に一時ファイルをatomic renameして公開する。単一の信頼済みワーカーのみが結果を書き、メインのみが採用する。任意の外部アプリ向けAPIではない。
+- タスクIDは同じgeneration内で再利用しない。メイン側の受付数・payloadサイズを固定上限に制限し、タイムアウト・取消後の結果は採用しない。失効した領域もworker終了まで再利用しない（遅延書き込み防止）。上限に達したらCPUへ戻す。本段階は安全優先でgeneration当たりの総タスク数を制限するため、本番の再利用可能なリングバッファは別途必要。
+- closeによるファイル削除はワーカー終了確認後だけ許可する。プロセス間の往復は別Pythonプロセスで試験し、ヘッダー不正・重複・遅延・上限をテストする。expert演算メタデータ・ハッシュ交渉・状態コアとの原子的な結果採用・実CUDAワーカーは後続。
+
+## 段階2e: Rust/C++への移行
+
+- `app/helper-native/control` にRustの制御ライブラリ、`app/helper-native/protocol` にC++側の共通バイナリ契約を置く。現時点は独立した試験用モジュール。将来はRustの管理サービスと既存APIの薄い接続、C++のエンジンフォークへの組込みを行う。
+- 言語境界ではC++のstructメモリ表現を直接共有しない。SHP1の24-byteヘッダー（4-byte magic, 8-byte generation, 8-byte task ID, 4-byte payload length）をlittle endianで明示的にencode/decodeする。IDは非ゼロ、payloadは設定上限以下、フレーム長は厳密一致。Rust/C++共通の固定バイト列をテストする。
+- Rust側でまず状態管理・期限・leaseを移植し、Windows Job Objectと共有メモリのライフサイクルを次に移植する。C++側は同じIPC契約からexpertのメタデータ・形式検証を追加する。Python試作は移植後に削除し、二重の本番コードを残さない。
+- Rust側にCUDAを直接持たせず、補助プロセスのC++/CUDAに閉じ込める。依存を増やさず、IPCの本番仕様は安全性・実測性能を確認して確定する。
+
+検証: C++17のフレーム単体テストをGCC 14.2でコンパイル（-Wall -Wextra -Werror -pedantic、ASan/UBSan有効）し成功。Rustのフレーム実装とテストも追加したが、検証環境にrustc/cargoがないため未実行。Rust/C++間の実通信・制御移植・CUDA統合は未完了。
+
+## 全体ネイティブ移植への拡張
+
+従来の「既存Pythonランチャー/APIは対象外」という制限を撤回する。全体計画は [NATIVE_MIGRATION.ja.md](NATIVE_MIGRATION.ja.md) に集約する。Python試作と既存Python実行経路は同等機能の確認後に廃止する。現時点では既存経路を削除しない。
