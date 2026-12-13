@@ -5,7 +5,7 @@
   start_new_session=True に読み替える（起こした端末を閉じても残る）．起動の道具のどのファイルもこれを最初に import する．
 - プロセスの生まれた時刻（番号の使い回しの確かめ）・止め方・子の一覧・待ち受けている番号・RAM・CPU の機能を OS ごとに．
 """
-import ctypes, os, signal, subprocess, sys, time
+import ctypes, math, os, signal, subprocess, sys, time
 
 IS_WIN = os.name == "nt"
 EXE = ".exe" if IS_WIN else ""
@@ -110,27 +110,34 @@ def proc_pairs():
 
 
 # ---------------------------------------------------------------- 待ち受け・RAM・CPU
-def listen_ports():
-    """待ち受けている TCP の番号の集まり（つなぎに行かずに OS に聞く）．読めなければ None"""
+def _native_lines(command):
     exe = os.environ.get("SYNC_NATIVE_EXE")
     if exe and os.path.isabs(exe):
         try:
-            result = subprocess.run([exe, "ports-v1"], capture_output=True,
+            result = subprocess.run([exe, command], capture_output=True,
                                     encoding="ascii", timeout=5, creationflags=0x08000000 if IS_WIN else 0)
             lines = result.stdout.splitlines()
-            if result.returncode == 0 and lines and lines[0] == "ports-v1":
-                ports = set()
-                for line in lines[1:]:
-                    if not (1 <= len(line) <= 5 and line.isascii() and line.isdigit()):
-                        break
-                    port = int(line)
-                    if port > 65535:
-                        break
-                    ports.add(port)
-                else:
-                    return ports
+            if result.returncode == 0 and lines and lines[0] == command:
+                return lines[1:]
         except (OSError, subprocess.TimeoutExpired, UnicodeError):
             pass
+    return None
+
+
+def listen_ports():
+    """待ち受けている TCP の番号の集まり（つなぎに行かずに OS に聞く）．読めなければ None"""
+    lines = _native_lines("ports-v1")
+    if lines is not None:
+        ports = set()
+        for line in lines:
+            if not (1 <= len(line) <= 5 and line.isascii() and line.isdigit()):
+                break
+            port = int(line)
+            if port > 65535:
+                break
+            ports.add(port)
+        else:
+            return ports
     return _legacy_listen_ports()
 
 
@@ -171,6 +178,18 @@ def _legacy_listen_ports():
 
 def mem_gib():
     """(全体, 空き) GiB"""
+    lines = _native_lines("memory-v1")
+    if lines is not None and len(lines) == 2:
+        try:
+            total, available = map(float, lines)
+            if math.isfinite(total) and math.isfinite(available) and total > 0 and 0 <= available <= total:
+                return total, available
+        except ValueError:
+            pass
+    return _legacy_mem_gib()
+
+
+def _legacy_mem_gib():
     if IS_WIN:
         class MS(ctypes.Structure):
             _fields_ = [("l", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong), ("avail", ctypes.c_ulonglong),
@@ -229,6 +248,13 @@ def installed_mem_gib():
 
 def cpu_flags():
     """(AVX2, AVX-512F)"""
+    lines = _native_lines("cpu-v1")
+    if lines is not None and len(lines) == 2 and all(value in ("0", "1") for value in lines):
+        return lines[0] == "1", lines[1] == "1"
+    return _legacy_cpu_flags()
+
+
+def _legacy_cpu_flags():
     if IS_WIN:
         k32 = ctypes.windll.kernel32
         return bool(k32.IsProcessorFeaturePresent(40)), bool(k32.IsProcessorFeaturePresent(41))

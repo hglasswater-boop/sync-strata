@@ -12,8 +12,23 @@ fn run() -> Result<(), String> {
         for port in ports { println!("{port}"); }
         return Ok(());
     }
+    match command.as_deref().and_then(|s| s.to_str()) {
+        Some("memory-v1") => {
+            if args.next().is_some() { return Err("memory-v1 takes no arguments".into()); }
+            let (total, available) = sync_helper_control::os::memory_gib().ok_or("memory observation unavailable")?;
+            println!("memory-v1\n{total}\n{available}");
+            return Ok(());
+        }
+        Some("cpu-v1") => {
+            if args.next().is_some() { return Err("cpu-v1 takes no arguments".into()); }
+            let (avx2, avx512f) = sync_helper_control::os::cpu_flags();
+            println!("cpu-v1\n{}\n{}", u8::from(avx2), u8::from(avx512f));
+            return Ok(());
+        }
+        _ => {}
+    }
     if command.as_deref().and_then(|s| s.to_str()) != Some("gpu") {
-        return Err("usage: sync-native ports-v1 | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
+        return Err("usage: sync-native ports-v1 | memory-v1 | cpu-v1 | gpu [--primary UUID] --nvidia-smi ABSOLUTE_PATH".into());
     }
     let mut exe = None;
     let mut primary = None;

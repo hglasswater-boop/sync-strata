@@ -124,3 +124,11 @@ Issues無効のためPR #1で追跡。oscompat.py の installed_mem_gib をRust 
 ### 移植単位: 既存ランチャーのTCP観測をRustに接続
 
 Issues無効のためPR #1で追跡。既存の oscompat.listen_ports() を入口として維持する。移行期間は利用者が信頼するビルド済みsync-native実行ファイルの絶対パスを SYNC_NATIVE_EXE で明示した場合のみRustへ委譲する。PATHから探索しない。固定サブコマンド ports-v1、stdoutは先頭行 ports-v1 に続く10進ポート番号（各行1個、0〜65535）、空集合なら先頭行のみ。未知の観測は非ゼロ終了。引数追加は拒否する。ランチャーではshellなし・5秒timeout・Windows窓なし、終了コードと形式を厳格に検証し、正常な空集合はそのまま返す。未指定・相対パス・起動/応答失敗・不正形式は従来Python観測へ戻す。明示パスはローカル管理者が信頼したバイナリのみ指定すること。旧経路の削除と配布時の既定切替は後続。実行ごとの観測でありポートの予約ではない。CIでは既存Linux/Windowsジョブで実RustバイナリとPython入口をループバックTCP listenerで照合し、失敗時の互換フォールバックも試験する。
+
+### TCPランチャー接続の検証記録
+
+コミット `05354e5ba07b11009ccd010170c468a1d5375c5f` の CI [49046510107](https://github.com/hglasswater-boop/sync-strata/actions/runs/49046510107) は completed / success。実機・配布時の既定切替は未検証。
+
+### 移植単位: 可視RAM・CPU観測のランチャー接続
+
+Issues無効のためPR #1で追跡。既存の oscompat.mem_gib() と cpu_flags() を入口として保持。TCPと同じ SYNC_NATIVE_EXE 明示指定・絶対パス・5秒timeout・ASCII応答・旧経路フォールバックを共通化する。memory-v1 はヘッダーに続き総量と空きGiB各1行（有限、総量>0、0<=空き<=総量）、cpu-v1 はAVX2/AVX512F各1行（0または1）。余分な行・非ゼロ終了・不正値は旧経路へ戻る。RustのRAM観測不能は非ゼロ終了。CPU検出の偽値は旧実装同様に機能なしとして扱う。空き容量は時点ごとに変わるためCIでは実機観測の総量一致と空きの範囲、CPUフラグ一致を確認する。搭載RAM取得（Windows CIMの長い期限を伴う）・設定パス・配布は別の移植単位とし、旧Python実装は互換確認まで保持する。
